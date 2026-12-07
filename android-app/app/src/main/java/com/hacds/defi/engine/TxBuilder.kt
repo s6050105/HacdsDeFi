@@ -247,9 +247,34 @@ object TxBuilder {
     }
 
     /** 由私钥派生地址（走引擎的 addr 模式，避免在 Kotlin 重造 secp256k1）。 */
-    fun addressOf(keyHex: String): String? {
+    fun addressOf(keyHex: String): String? = addressOrThrow(keyHex)
+
+    /**
+     * 派生地址；失败时**抛出带原因的异常**，而不是返回 null。
+     *
+     * ⚠ 2026-12-08 修复：原实现返回 null，上层统一报「无法派生地址」。
+     *   这条消息把真正的失败原因完整吞掉了 —— 实际最常见的三种情况是：
+     *     ① native 库没加载（APK 缺对应 ABI，或模拟器转译层故障）
+     *     ② 引擎 panic（私钥格式不对、内部断言失败）
+     *     ③ 输出格式变了，正则匹配不到
+     *   用户只看到「无法派生地址」，既无法自查，我们也拿不到线索。
+     *   现在把引擎原文带出来，至少能定位到是 ① 还是 ②。
+     */
+    fun addressOrThrow(keyHex: String): String {
+        if (!TxEngine.isLoaded()) {
+            val why = TxEngine.loadErrorMessage() ?: "未知原因"
+            throw IllegalStateException(
+                "交易引擎未加载，无法派生地址（$why）。\n" +
+                "常见原因：安装包不含本机 CPU 架构的原生库，" +
+                "或模拟器的 ARM 转译层异常。请安装与设备架构匹配的安装包。"
+            )
+        }
         val text = TxEngine.runWithKey(listOf("hacds_txbuild", "addr"), keyHex)
-        return EngineOutput.parseAddress(text)
+        val addr = EngineOutput.parseAddress(text)
+            ?: throw IllegalStateException(
+                "交易引擎未返回地址。引擎输出：\n" + text.take(400)
+            )
+        return addr
     }
 
     /** 引擎模式自检（D48 等价物）：校验 .so 已加载且可用。 */

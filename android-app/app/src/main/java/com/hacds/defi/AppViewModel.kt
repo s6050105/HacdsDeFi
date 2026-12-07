@@ -58,7 +58,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         //   kind 参数保留只为兼容旧调用点，取值不再影响私钥生成。
         require(password.length >= 12) { "密码至少 12 位（它用于加密私钥，请足够长）" }
         val secret = Keystore.newSecret()
-        val addr = TxBuilder.addressOf(Keystore.hex(secret)) ?: error("无法派生地址")
+        // 用 addressOrThrow 而不是 addressOf：后者失败只返回 null，
+        // 上层只能报「无法派生地址」，真正的失败原因（native 库没加载 /
+        // 引擎 panic）会被完整吞掉，用户无从自查、我们也拿不到线索。
+        val addr = TxBuilder.addressOrThrow(Keystore.hex(secret))
         walletStore.saveWithVault(secret, addr, label)
         WalletSession.unlock(addr, Keystore.hex(secret), label)
         refreshWallets()

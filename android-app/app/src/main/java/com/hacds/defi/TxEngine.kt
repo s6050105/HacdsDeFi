@@ -36,29 +36,79 @@ object TxEngine {
         "x86_64" to "7640b3d629920a6404b0be5c32915cbba15c8151a2f79c3cdff16a54585f2305",
     )
 
-    /** 校验本机安装的 .so 是否与已知哈希一致。拿不到文件或哈希不符都返回 false。 */
+    /**
+     * 校验 .so 是否与已知哈希一致。拿不到文件或哈希不符都返回 false。
+     *
+     * ⚠ 2026-12-08 修复（用户反馈「创建钱包失败：无法派生地址」）：
+     *
+     *   原实现只从 `nativeLibraryDir` 读文件。但 AGP 打包 .so 时默认用
+     *   `useLegacyPackaging=false` —— 库在 APK 里是 **stored（未压缩）**，
+     *   Android 6+ 直接从 APK 内 mmap 加载，**不会解压到
+     *   /data/app/.../lib/<abi>/ 目录**。
+     *
+     *   于是 `File(dir, "libhacds_txbuild.so").exists()` 恒为 false，
+     *   校验直接判失败 → 引擎拒绝加载 → 用户看到「无法派生地址」。
+     *   而且这个失败与 CPU 架构无关，**真机和模拟器都会中招**。
+     *
+     *   现在按顺序尝试两个来源：
+     *     ① nativeLibraryDir（useLegacyPackaging=true 或系统解压过的情况）
+     *     ② APK 内的 lib/<abi>/libhacds_txbuild.so（stored 模式的常见情况）
+     */
     private fun verifySoHash(ctx: android.content.Context): Boolean {
         if (KNOWN_SO_SHA256.isEmpty()) return true          // 未配置则跳过（兼容旧构建）
-        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return false
+        // 优先用应用实际被分配的那个 ABI（primaryCpuAbi），它才对应 nativeLibraryDir
+        // 与 APK 里真正会被加载的那份库；SUPPORTED_ABIS 首位在某些设备/模拟器上
+        // 会与它不一致（例如 x86_64 宿主把 arm64 排在前面）。
+        // primaryCpuAbi 是隐藏字段，用反射取，取不到再回退。
+        val abi = primaryCpuAbiOf(ctx)
+            ?: android.os.Build.SUPPORTED_ABIS.firstOrNull()
+            ?: return false
         val expect = KNOWN_SO_SHA256[abi] ?: return true    // 未登记的 ABI 跳过
-        val dir = ctx.applicationInfo.nativeLibraryDir ?: return false
-        val f = java.io.File(dir, "libhacds_txbuild.so")
-        if (!f.exists()) return false
-        return try {
-            val md = java.security.MessageDigest.getInstance("SHA-256")
-            f.inputStream().use { ins ->
-                val buf = ByteArray(8192)
-                while (true) {
-                    val n = ins.read(buf)
-                    if (n <= 0) break
-                    md.update(buf, 0, n)
-                }
-            }
-            val got = md.digest().joinToString("") { "%02x".format(it) }
-            got == expect
-        } catch (t: Throwable) {
-            false
+
+        val got = hashFromLibDir(ctx, abi) ?: hashFromApk(ctx, abi) ?: return false
+        return got == expect
+    }
+
+    /** 反射读取 ApplicationInfo.primaryCpuAbi（隐藏字段，非公开 API）。取不到返回 null。 */
+    private fun primaryCpuAbiOf(ctx: android.content.Context): String? = try {
+        val f = android.content.pm.ApplicationInfo::class.java
+            .getField("primaryCpuAbi")
+        (f.get(ctx.applicationInfo) as? String)?.takeIf { it.isNotBlank() }
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** 来源①：nativeLibraryDir 下的实体文件（传统打包或已被系统解压）。 */
+    private fun hashFromLibDir(ctx: android.content.Context, abi: String): String? = try {
+        val dir = ctx.applicationInfo.nativeLibraryDir
+        val f = if (dir != null) java.io.File(dir, "libhacds_txbuild.so") else null
+        if (f != null && f.exists()) sha256Of { f.inputStream() } else null
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** 来源②：APK 内的 lib/<abi>/libhacds_txbuild.so（stored 模式不会解压出来）。 */
+    private fun hashFromApk(ctx: android.content.Context, abi: String): String? = try {
+        val apk = ctx.applicationInfo.sourceDir
+        java.util.zip.ZipFile(apk).use { zf ->
+            val entry = zf.getEntry("lib/$abi/libhacds_txbuild.so")
+            if (entry == null) null else sha256Of { zf.getInputStream(entry) }
         }
+    } catch (t: Throwable) {
+        null
+    }
+
+    private inline fun sha256Of(open: () -> java.io.InputStream): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        open().use { ins ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     private var appCtx: android.content.Context? = null
@@ -89,6 +139,9 @@ object TxEngine {
     }
 
     fun loadErrorMessage(): String? = loadError
+
+    /** native 库是否已成功加载。调用前会先尝试加载一次。 */
+    fun isLoaded(): Boolean = ensureLoaded()
 
     private external fun nativeRun(argv: Array<String>): String
     private external fun nativeRunWithKey(argv: Array<String>, keyHex: String, label: String): String
