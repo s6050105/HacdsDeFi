@@ -839,10 +839,16 @@ def _execute(args, jobs, func, reward_per_key):
     keyfile = _load_keyfile()
 
     ok = fail = 0
+    # 逐批记录续租结果，供前端算「剩余租期健康值」。
+    # 链上查不到 live 值（storage_stat 是 VM 内置、合约未暴露），
+    # 所以只能记「这批键最后一次被续租是什么时候」，再用
+    # 授予租期（period × 100 块）倒推剩余量。
+    batch_log = []
     for i, j in enumerate(jobs, 1):
         n = len(bytes.fromhex(j["blob"])) // j["klen"]
         # 同上：不换行会丢日志（Tee-Object 按行写）。
         print("[%d/%d] klen=%d %d 键 ..." % (i, len(jobs), j["klen"], n), flush=True)
+        entry = {"klen": j["klen"], "count": n, "ok": False, "ts": int(time.time())}
         try:
             tx, signed = build_rent_tx(args.txbuild, args.node, args.main,
                                        args.contract, j["klen"], j["blob"],
@@ -853,12 +859,17 @@ def _execute(args, jobs, func, reward_per_key):
             if r.get("ret") == 0:
                 print("[OK] %s" % r.get("hash", "")[:16])
                 ok += 1
+                entry["ok"] = True
+                entry["hash"] = r.get("hash", "")
             else:
                 print("[FAIL] %s" % r.get("err", r))
                 fail += 1
+                entry["err"] = str(r.get("err", r))[:120]
         except Exception as e:                                    # noqa: BLE001
             print("[FAIL] %s" % str(e)[:400])
             fail += 1
+            entry["err"] = str(e)[:120]
+        batch_log.append(entry)
         time.sleep(args.delay)
 
     print("\n完成：成功 %d / 失败 %d" % (ok, fail))
@@ -877,14 +888,14 @@ def _execute(args, jobs, func, reward_per_key):
     #
     #   索引器的 /keeper_health 读这个文件，超过阈值时长就返回 stale。
     try:
-        _write_health(args, func, ok, fail, total)
+        _write_health(args, func, ok, fail, total, batch_log)
     except Exception as e:                                       # noqa: BLE001
         print("（健康状态写入失败，不影响续租：%s）" % str(e)[:80])
 
     return 0 if fail == 0 else 1
 
 
-def _write_health(args, func, ok, fail, total_keys):
+def _write_health(args, func, ok, fail, total_keys, batches=None):
     """写 keeper 健康状态（JSON），供索引器读取。"""
     health_path = getattr(args, "health", None) or DEFAULT_HEALTH
     now = int(time.time())
@@ -899,6 +910,32 @@ def _write_health(args, func, ok, fail, total_keys):
         "contract": args.contract,
         "main": args.main,
     }
+    # 逐批续租记录（klen/count/ok/ts）。前端据此算「剩余租期健康值」：
+    #   剩余天数 = 授予租期天数 − 距上次成功续租的天数
+    # 授予租期 = period × 100 块（BLOCKS_PER_PERIOD），主网 300s/块。
+    # ⚠ 只保留本轮成功的批次；失败的批次不刷新它们的「上次续租时间」，
+    #   这样健康值会持续下降，前端能看出「这批一直没续上」。
+    if batches is not None:
+        prev_batches = {}
+        try:
+            if os.path.exists(health_path):
+                p = json.load(open(health_path, encoding="utf-8"))
+                for b in (p.get("batches") or []):
+                    prev_batches[(b.get("klen"), b.get("count"))] = b
+        except Exception:                                        # noqa: BLE001
+            prev_batches = {}
+        merged = []
+        for b in batches:
+            key = (b.get("klen"), b.get("count"))
+            if b.get("ok"):
+                merged.append(b)                     # 成功：刷新时间戳
+            elif key in prev_batches:
+                kept = dict(prev_batches[key])       # 失败：保留上次成功的记录
+                kept["last_err"] = b.get("err")
+                merged.append(kept)
+            else:
+                merged.append(b)
+        rec["batches"] = merged
     # 保留上一轮的时间戳，便于监控算"上一轮到现在隔了多久"
     prev = None
     try:

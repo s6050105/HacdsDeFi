@@ -781,7 +781,51 @@ class Indexer:
 
         return {"groups": out, "total": sum(g["count"] for g in out)}
 
-    def rent_batches(self, max_keys: int = 10) -> dict:
+    # ---- 剩余租期健康值 ----
+    #
+    # 链上**查不到**单个键的剩余租期：storage_stat 是 VM 内置函数，
+    # 合约没有把它暴露成视图，节点 API 也只有全局存储费参数。
+    # 所以这里用「时间倒推」估算：
+    #
+    #   授予租期 = period × 100 块（BLOCKS_PER_PERIOD）
+    #   剩余天数 = 授予租期天数 − (now − 上次成功续租时间)
+    #
+    # 上次成功续租时间来自 keeper 写的 keeper_health.json 里的 batches[]。
+    # 如果 keeper 没跑过或文件缺失，health 为 None —— 前端应显示「未知」
+    # 而不是假装健康。
+    BLOCK_SECONDS = 300          # 主网出块目标
+    BLOCKS_PER_PERIOD = 100      # 1 period = 100 块
+
+    def _batch_health(self, klen: int, count: int, dev_health: dict) -> dict:
+        """算某一批键的剩余租期。返回 {grant_days, elapsed_days, remain_days, known}。"""
+        period = int(dev_health.get("period") or 0) if dev_health else 0
+        if period <= 0:
+            return {"known": False, "reason": "no_period"}
+
+        grant_blocks = period * self.BLOCKS_PER_PERIOD
+        grant_days = grant_blocks * self.BLOCK_SECONDS / 86400.0
+
+        last_ts = None
+        for b in (dev_health.get("batches") or []):
+            if int(b.get("klen", -1)) == klen and int(b.get("count", -1)) == count:
+                last_ts = b.get("ts")
+                break
+        if not last_ts:
+            return {"known": False, "reason": "no_rent_record",
+                    "grant_days": round(grant_days, 1)}
+
+        now = int(dev_health.get("ts") or time.time())
+        elapsed_days = max(0.0, (now - int(last_ts)) / 86400.0)
+        remain_days = grant_days - elapsed_days
+        return {
+            "known": True,
+            "grant_days": round(grant_days, 1),
+            "elapsed_days": round(elapsed_days, 1),
+            "remain_days": round(remain_days, 1),
+            "last_rent_ts": int(last_ts),
+        }
+
+    def rent_batches(self, max_keys: int = 10, dev_health: dict = None) -> dict:
         """把 rent_keys 分组进一步切成 ≤max_keys 的批次（单笔 storage 上限）。"""
         r = self.rent_keys()
         # H-1 修复：原实现在这里把**总数**截成 50（`if n > 50: n = 50`），
@@ -799,10 +843,13 @@ class Indexer:
                 part = raw[i * klen: min(i + max_keys, n) * klen]
                 if not part:
                     continue
+                cnt = len(part) // klen
                 batches.append({
                     "klen": klen,
                     "blob": part.hex(),
-                    "count": len(part) // klen,
+                    "count": cnt,
+                    # 剩余租期健康值（unknown 时前端应显示「未知」而非「健康」）
+                    "health": self._batch_health(klen, cnt, dev_health),
                 })
         total = sum(b["count"] for b in batches)
         return {
@@ -1116,7 +1163,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     mx = 10
                 mx = max(1, min(10, mx))      # 合约单笔上限 10 键
-                return self._send({"ret": 0, **IDX.rent_batches(mx)})
+                return self._send({"ret": 0, **IDX.rent_batches(mx, _keeper_health())})
 
             if path == "/vault_addr_batches":
                 # 金库分红合约 B 的股东地址分批（2026-11-18）。

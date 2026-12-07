@@ -2989,6 +2989,25 @@ function renderToolsPanel(host) {
  *   · rent_keys **有报酬**（0.07 HAC/键，从 tre:hac 出），任何人可调。
  *   · topup_keys **无报酬**，用于首注后把新键从 100 期补到 300 期。
  */
+/**
+ * 续租批次的剩余租期标签（PC 钱包）。
+ *
+ * health 来自索引器估算（授予租期 − 距上次续租），链上查不到精确值：
+ *   known=true  → 「剩余 N 天」，余量少时变红
+ *   known=false → 「租期未知」，**不要**显示成健康
+ */
+function rentHealthHtml(h) {
+  if (!h) return '';
+  if (!h.known) return ' <span class="muted" style="font-size:12px">· 租期未知</span>';
+  const d = Number(h.remain_days);
+  if (!isFinite(d)) return '';
+  const color = d <= 0 ? 'var(--danger,#bf616a)' : (d <= 30 ? 'var(--warn,#d08770)' : 'var(--text-faint)');
+  const txt = d <= 0
+    ? `· 已过期 ${Math.abs(d).toFixed(0)} 天`
+    : `· 剩余约 ${d.toFixed(0)} 天`;
+  return ` <span style="font-size:12px;color:${color}">${txt}</span>`;
+}
+
 function renderRentPanel(host) {
   const card = document.createElement('div');
   card.className = 'card';
@@ -3020,15 +3039,29 @@ function renderRentPanel(host) {
     try {
       const r = await window.api.httpGet({ url: `${S.cfg.indexer}/rent_batches?max=10` });
       if (!r.ok) { hint.textContent = t('rent.loadFail') + r.error; return; }
-      // 实测返回：{ ret, batches:[{klen,blob,count,keys}], total, total_all, truncated, dropped }
-      batches = (r.data && r.data.batches) || [];
-      const total = (r.data && r.data.total != null) ? r.data.total : batches.length;
+      // 实测返回：{ ret, batches:[{klen,blob,count,keys,health}], total, ... }
+      const all = (r.data && r.data.batches) || [];
+      // ⚠ 只列「剩余租期 ≤ RENT_HEALTHY_DAYS 天」的批次。
+      //   链上查不到精确 live 值，索引器用「授予租期 − 距上次续租」估算。
+      //   known=false（keeper 未跑过 / 新键无记录）→ **仍然列出**，
+      //   因为"不知道"不等于"安全"。
+      const RENT_HEALTHY_DAYS = 100;
+      batches = all.filter(b => {
+        const h = b.health || {};
+        if (!h.known) return true;
+        return (h.remain_days == null) || (h.remain_days <= RENT_HEALTHY_DAYS);
+      });
+      const total = batches.reduce((a, b) => a + (b.count || 0), 0);
       stat.innerHTML = `<div class="proto-item"><span class="pk">${t('rent.batchCount')}</span><span class="pv">${batches.length}</span></div>`
         + `<div class="proto-item"><span class="pk">${t('rent.keyTotal')}</span><span class="pv">${total}</span></div>`;
-      if (!batches.length) { listBox.innerHTML = `<div class="muted">${t('rent.empty')}</div>`; hint.textContent = ''; return; }
+      if (!batches.length) {
+        listBox.innerHTML = `<div class="muted">${t('rent.empty')}</div>`;
+        hint.textContent = all.length ? t('rent.allHealthy', { days: RENT_HEALTHY_DAYS }) : '';
+        return;
+      }
       listBox.innerHTML = batches.map((b, i) =>
         `<div class="proto-row"><span class="k">#${i + 1}</span>` +
-        `<span class="v">klen=${b.klen} · ${b.count} ${t('rent.keys')}</span></div>`).join('');
+        `<span class="v">klen=${b.klen} · ${b.count} ${t('rent.keys')}${rentHealthHtml(b.health)}</span></div>`).join('');
       btnDo.disabled = false;
       hint.textContent = t('rent.ready', { n: batches.length })
         + ((r.data && r.data.truncated) ? ' ' + t('rent.truncated') : '');

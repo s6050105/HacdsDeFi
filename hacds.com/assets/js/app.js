@@ -1277,6 +1277,32 @@
     });
   }
 
+  /**
+   * 续租批次的剩余租期标签。
+   *
+   * health 来自索引器估算（授予租期 − 距上次续租），链上查不到精确值：
+   *   known=true  → 显示「剩余 N 天」并按余量上色
+   *   known=false → 显示「租期未知」，**不要**显示成健康
+   */
+  function rentHealthLabel(h) {
+    if (!h) return '';
+    const dim = ' style="color:var(--text-faint)"';
+    const warn = ' style="color:var(--warn,#d08770)"';
+    const bad = ' style="color:var(--danger,#bf616a)"';
+    if (!h.known) {
+      return `<span${dim}> · 租期未知</span>`;
+    }
+    const d = Number(h.remain_days);
+    if (!isFinite(d)) return '';
+    let st = dim;
+    if (d <= 0) st = bad;
+    else if (d <= 30) st = warn;
+    const txt = d <= 0
+      ? ` · 已过期 ${Math.abs(d).toFixed(0)} 天`
+      : ` · 剩余约 ${d.toFixed(0)} 天`;
+    return `<span${st}>${txt}</span>`;
+  }
+
   /** 从索引器取续租批次 */
   let _rentBatches = [];
   async function loadRentBatches() {
@@ -1289,11 +1315,26 @@
     try {
       const r = await fetch(CFG.indexer.replace(/\/$/, '') + '/rent_batches?max=10')
         .then(x => x.json());
-      _rentBatches = r.batches || [];
+      const all = r.batches || [];
+      // ⚠ 只列出「剩余租期 ≤ RENT_HEALTHY_DAYS 天」的批次。
+      //   链上查不到精确 live 值，索引器用「授予租期 − 距上次续租」估算，
+      //   返回 b.health = { known, remain_days, grant_days, elapsed_days }。
+      //   · known=false（keeper 没跑过 / 新键无记录）→ **仍然列出**，
+      //     因为"不知道"不等于"安全"，静默隐藏会让用户错过真正过期的键。
+      //   · known=true 且 remain_days > 阈值 → 健康，隐藏。
+      const RENT_HEALTHY_DAYS = 100;
+      _rentBatches = all.filter(b => {
+        const h = b.health || {};
+        if (!h.known) return true;                       // 未知 → 列出
+        return (h.remain_days == null) || (h.remain_days <= RENT_HEALTHY_DAYS);
+      });
+
       const list = $('#rentList');
       if (!_rentBatches.length) {
         list.innerHTML = `<div class="dim" style="font-size:13px">${t('tools.rentEmpty')}</div>`;
-        hint.textContent = '';
+        hint.textContent = all.length
+          ? t('tools.rentAllHealthy', { days: RENT_HEALTHY_DAYS })
+          : '';
         $('#btnRentDo').disabled = true;
         return;
       }
@@ -1301,7 +1342,7 @@
         // ⚠ 2026-11-15 审计 H-3：b.klen / b.count 来自**索引器响应**（外部数据），
         //   原实现裸拼 innerHTML —— 索引器被攻破或被中间人篡改时直接 XSS。
         //   这是要用户签名的站点，XSS 的代价就是丢币。
-        `<div class="info-row"><span>#${i + 1}</span><span class="mono">klen=${esc(String(b.klen))} · ${esc(String(b.count))} ${esc(t('tools.rentKeys'))}</span></div>`).join('');
+        `<div class="info-row"><span>#${i + 1}</span><span class="mono">klen=${esc(String(b.klen))} · ${esc(String(b.count))} ${esc(t('tools.rentKeys'))}${rentHealthLabel(b.health)}</span></div>`).join('');
       hint.textContent = t('tools.rentReady', { n: _rentBatches.length });
       $('#btnRentDo').disabled = false;
     } catch (e) {
