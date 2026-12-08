@@ -14,7 +14,7 @@ hacds is a DeFi protocol on the Hacash mainnet: one HVM contract, an off-chain i
 |---|---|---|
 | PC | `HacdsDeFi-Setup-0.4.4-x64.exe` | Installer |
 | PC | `HacdsDeFi-0.4.4-x64.exe` | Portable |
-| Android | `HacdsDeFi-0.2.7-arm64.apk` | arm64, allow installs from unknown sources |
+| Android | `HacdsDeFi-0.2.8-arm64.apk` | arm64, allow installs from unknown sources |
 
 See [Releases](../../releases/latest). You can also build from source:
 

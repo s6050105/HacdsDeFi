@@ -86,6 +86,20 @@ fun WalletScreen(vm: AppViewModel) {
                 msg?.let { Notice(it) }
             }
         }
+        // 崩溃日志入口（2026-12-08）：上次闪退的堆栈写在这里，
+        // 用户可以直接截图/复制发给我们，不必再让他抓 adb logcat。
+        run {
+            val crashFile = java.io.File(ctx.filesDir, "last_crash.txt")
+            if (crashFile.exists() && crashFile.length() > 0) {
+                item {
+                    Section(tr("诊断")) {
+                        Notice(tr("上次运行发生过崩溃，点下方查看详情"), error = true)
+                        OutlinedButton(onClick = { dialog = "crash" }) { Text(tr("查看崩溃日志")) }
+                    }
+                }
+            }
+        }
+
         item { Text(tr("acct.mgr"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
         items(wallets) { w ->
             Section(w.label.ifEmpty { w.address.take(16) + "…" }) {
@@ -107,11 +121,16 @@ fun WalletScreen(vm: AppViewModel) {
                                 if (act == null) {
                                     msg = tr("x_openFail", "需要生物识别界面")
                                 } else {
+                                    // ⚠ catch Throwable 而不是 Exception：
+                                    //   KeyStore/Cipher 在部分 ROM 上会抛 Error 子类，
+                                    //   只捕 Exception 会漏掉 → 进程直接崩溃（用户看到闪退）。
                                     val cipher = try {
                                         com.hacds.defi.wallet.AndroidKeyVault
                                             .prepareDecrypt(sealed)
-                                    } catch (e: Exception) {
-                                        msg = tr("x_openFail", e.message ?: "")
+                                    } catch (e: Throwable) {
+                                        val detail = e.message?.takeIf { it.isNotBlank() }
+                                            ?: "${e.javaClass.simpleName}（无详细信息）"
+                                        msg = tr("x_openFail", detail)
                                         null
                                     }
                                     if (cipher != null) {
@@ -224,6 +243,30 @@ fun WalletScreen(vm: AppViewModel) {
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text(tr("btn_cancel")) } },
         )
+        "crash" -> {
+            val txt = try {
+                java.io.File(ctx.filesDir, "last_crash.txt").readText().take(4000)
+            } catch (e: Throwable) {
+                "读取失败：${e.message ?: e.javaClass.simpleName}"
+            }
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text(tr("崩溃日志")) },
+                text = { Column(Modifier.fillMaxWidth()) { MonoText(txt, maxLines = 40) } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        // 复制到剪贴板，方便用户直接粘贴给我们
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("crash", txt))
+                        dialog = null
+                        msg = tr("已复制到剪贴板")
+                    }) { Text(tr("复制")) }
+                },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text(tr("btn_close")) } },
+            )
+        }
         "export" -> {
             // M-12：确认后才真正取私钥（原实现一进对话框就取，私钥已进 Compose 状态）
             var confirmed by remember { mutableStateOf(false) }

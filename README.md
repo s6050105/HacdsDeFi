@@ -12,7 +12,7 @@ hacds 是一套运行在 Hacash 主网上的 DeFi 协议，由一份 HVM 合约�
 |---|---|---|
 | PC | `HacdsDeFi-Setup-0.4.4-x64.exe` | 安装版 |
 | PC | `HacdsDeFi-0.4.4-x64.exe` | 免安装版 |
-| Android | `HacdsDeFi-0.2.7-arm64.apk` | arm64，需允许安装未知来源 |
+| Android | `HacdsDeFi-0.2.8-arm64.apk` | arm64，需允许安装未知来源 |
 
 见 [Releases](../../releases/latest)。也可以从源码构建：
 

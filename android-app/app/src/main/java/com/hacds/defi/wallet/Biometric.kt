@@ -14,11 +14,21 @@ object Biometric {
 
     /** 设备是否支持并已录入生物识别。 */
     fun isAvailable(ctx: Context): Boolean {
-        val mgr = BiometricManager.from(ctx)
-        return mgr.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        ) == BiometricManager.BIOMETRIC_SUCCESS
+        // ⚠ 2026-12-08 用户反馈「点钱包管理闪退」——
+        //   本函数在 Composable 组合期被调用（WalletScreen 顶部）。
+        //   BiometricManager.from / canAuthenticate 在部分机型、系统服务异常、
+        //   或没有生物识别硬件时会抛异常/Error，组合期抛 = 进程直接崩溃。
+        //   探测能力本身失败应当视为「不可用」，而不是让界面挂掉。
+        return try {
+            val mgr = BiometricManager.from(ctx)
+            mgr.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+        } catch (t: Throwable) {
+            android.util.Log.w("Biometric", "isAvailable 探测失败，按不可用处理：${t.message}")
+            false
+        }
     }
 
     // ---- 生物识别开关的持久化（M-11 P0）----

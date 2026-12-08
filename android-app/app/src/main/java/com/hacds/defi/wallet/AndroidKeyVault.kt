@@ -273,6 +273,23 @@ object AndroidKeyVault {
      * ```
      */
     fun prepareDecrypt(sealed: String): Cipher {
+        // ⚠ 2026-12-08 用户反馈「点钱包管理闪退」——
+        //   本函数任何一步抛出的 Error（不是 Exception）都会穿透 UI 层的
+        //   `catch (e: Exception)`，直接崩掉进程。而 masterKey() /
+        //   KeyStore.getInstance / Cipher.init 在部分 ROM 上确实会抛
+        //   Error 子类（KeyStoreException 的 native 变体、ProviderException 等）。
+        //
+        //   这里把**整个函数体**包进 try/catch (Throwable)，统一转成
+        //   IllegalStateException —— UI 层能正常显示，不会闪退。
+        try {
+            return prepareDecryptInner(sealed)
+        } catch (t: Throwable) {
+            if (t is IllegalStateException) throw t        // 已经是可读错误，直接透传
+            throw vaultError("准备解密", t)
+        }
+    }
+
+    private fun prepareDecryptInner(sealed: String): Cipher {
         val (keyTag, iv, _) = parseSealed(sealed)
         // 按密文里记录的 keyTag 精确选钥匙 —— GCM 不携带密钥标识，
         // 选错会 AEADBadTagException，用户只会看到一句看不懂的错误。

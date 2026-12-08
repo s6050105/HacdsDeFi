@@ -10,6 +10,29 @@ import com.hacds.defi.ui.Strings
 class HacdsApp : Application() {
     override fun onCreate() {
         super.onCreate()
+
+        // ⚠ 2026-12-08 用户反馈「点钱包管理闪退」但拿不到日志。
+        //   这里装一个兜底处理器：未捕获异常先写进 crash log 文件，
+        //   用户可以直接把文件发过来。不吞异常（仍交给系统默认处理，
+        //   保证不掩盖真实问题），只是多留一份可读记录。
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, t ->
+            try {
+                val f = java.io.File(filesDir, "last_crash.txt")
+                f.writeText(buildString {
+                    append("time: ").append(java.util.Date().toString()).append('\n')
+                    append("thread: ").append(thread.name).append('\n')
+                    append("type: ").append(t.javaClass.name).append('\n')
+                    append("message: ").append(t.message ?: "(null)").append("\n\n")
+                    append(android.util.Log.getStackTraceString(t))
+                })
+                android.util.Log.e("HacdsApp", "崩溃已记录到 ${f.absolutePath}", t)
+            } catch (ignored: Throwable) {
+                // 记录本身失败不能影响原有处理
+            }
+            prev?.uncaughtException(thread, t)
+        }
+
         Strings.appContext = this
         // 2026-11-15 审计 M-8 / A-50：把 context 交给 TxEngine，
         // 供它在 loadLibrary 之前校验 .so 哈希。
