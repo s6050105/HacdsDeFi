@@ -89,19 +89,52 @@ object Biometric {
                 onFail(errString.toString())
             }
         })
+        // ⚠ 2026-12-08 用户反馈「点钱包管理闪退」，堆栈：
+        //     IllegalArgumentException:
+        //     Crypto-based authentication is not supported for Class 2 (Weak) biometrics.
+        //
+        //   原因：androidx.biometric 有硬性限制 —— **CryptoObject（绑定的
+        //   Cipher）只支持 BIOMETRIC_STRONG（Class 3），不支持 BIOMETRIC_WEAK
+        //   （Class 2）**。之前统一用 WEAK|DEVICE_CREDENTIAL 并塞 CryptoObject，
+        //   在只提供 Class 2 指纹的设备上直接抛 IllegalArgumentException。
+        //
+        //   修法：分两条路
+        //     · 要解密（cipher != null）→ 只能用 BIOMETRIC_STRONG。
+        //       设备不支持 Strong 时，明确报「本机不支持安全生物识别」，
+        //       由调用方回退到口令方式，而不是崩溃。
+        //     · 只是确认操作（cipher == null）→ 保持 WEAK|DEVICE_CREDENTIAL，
+        //       兼容性最好。
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setAllowedAuthenticators(
+
+        if (cipher != null) {
+            if (!supportsStrongBiometric(activity)) {
+                onFail("本机不支持安全生物识别（Class 3）。请改用口令方式打开钱包。")
+                return
+            }
+            info.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButtonText("取消")
+            // 注意：用 BIOMETRIC_STRONG 时**不能**同时设 DEVICE_CREDENTIAL
+            // （系统会抛 "Device credential not supported with crypto"），
+            // 且必须提供 negativeButtonText。
+            bp.authenticate(info.build(), BiometricPrompt.CryptoObject(cipher))
+        } else {
+            info.setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_WEAK or
                         BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
-            .build()
-
-        if (cipher != null) {
-            bp.authenticate(info, BiometricPrompt.CryptoObject(cipher))
-        } else {
-            bp.authenticate(info)
+            bp.authenticate(info.build())
         }
+    }
+
+    /** 本机是否支持 Class 3（Strong）生物识别 —— 绑 Cipher 的前提。 */
+    fun supportsStrongBiometric(ctx: android.content.Context): Boolean = try {
+        BiometricManager.from(ctx)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+                BiometricManager.BIOMETRIC_SUCCESS
+    } catch (t: Throwable) {
+        android.util.Log.w("Biometric", "supportsStrongBiometric 探测失败：${t.message}")
+        false
     }
 }

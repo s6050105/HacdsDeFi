@@ -61,7 +61,10 @@ fun WalletScreen(vm: AppViewModel) {
                         Text(tr("acct.import"))
                     }
                 }
-                if (com.hacds.defi.wallet.Biometric.isAvailable(ctx)) {
+                // 只在支持 Class 3（Strong）生物识别时才显示这个开关 ——
+                // 只有 Strong 才能绑定 Cipher 做真正的加密保护；
+                // Class 2 设备上这个开关即使打开也没有实际效果，显示反而误导。
+                if (com.hacds.defi.wallet.Biometric.supportsStrongBiometric(ctx)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(tr("x_bioOpen"), modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall)

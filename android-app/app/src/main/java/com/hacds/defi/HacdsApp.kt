@@ -37,6 +37,9 @@ class HacdsApp : Application() {
         // 2026-11-15 审计 M-8 / A-50：把 context 交给 TxEngine，
         // 供它在 loadLibrary 之前校验 .so 哈希。
         TxEngine.attachContext(this)
+        // 2026-12-08：KeyVault 需要 context 判断本机是否支持 Class 3 生物识别 ——
+        // 不支持时不能生成「要求认证」的强密钥，否则那条钱包永远打不开。
+        com.hacds.defi.wallet.AndroidKeyVault.attachContext(this)
         // 冷启动即应用已保存的语言（写进程级 Resources）
         val saved = com.hacds.defi.ui.LocaleHelper.saved(this)
         if (saved.isNotEmpty()) com.hacds.defi.ui.LocaleHelper.applyToResources(this, saved)

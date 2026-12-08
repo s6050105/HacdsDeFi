@@ -76,24 +76,46 @@ object AndroidKeyVault {
 
     private fun masterKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        // 两个别名都查：强保护密钥优先，其次是降级密钥。
-        // 顺序不能反 —— 若设备已具备认证能力且强密钥存在，必须用强的那把。
+        // 已存在的密钥优先复用 —— 顺序不能反，也不要因为「当前设备能力判断」
+        // 去重建，否则老钱包会打不开（密文是用老密钥加的）。
         (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         (ks.getEntry(FALLBACK_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
 
-        // 优先尝试「需要认证」的强保护密钥。
-        // ⚠ 2026-12-08：原实现只有这一条路。设备没设锁屏、没有生物识别、
-        //   或跑在无 Gatekeeper 的模拟器上时，generateKey() 直接抛
-        //   GatekeeperException / IllegalStateException("Gatekeeper service not available")，
-        //   结果是**创建钱包整个失败** —— 用户看到的却是「无法派生地址」，
-        //   完全指向错的方向。
-        //   现在按「有认证 → 降级到无认证」两级走；降级只在系统确实不支持时发生。
+        // 新建密钥：**先判断设备是否支持 Class 3（Strong）生物识别**。
+        //
+        // ⚠ 2026-12-08 用户反馈「点钱包管理闪退」：
+        //     IllegalArgumentException:
+        //     Crypto-based authentication is not supported for Class 2 (Weak) biometrics.
+        //
+        //   androidx.biometric 规定：绑 Cipher 的 CryptoObject **只支持
+        //   BIOMETRIC_STRONG**。如果设备只有 Class 2 指纹，那么用强保护密钥
+        //   加密出来的钱包**永远打不开**（认证那一步会抛异常）——
+        //   私钥被锁死在硬件里，无法补救。
+        //
+        //   所以这里必须提前判断：不支持 Strong 就直接用降级密钥，
+        //   宁可少一层「使用前再验一次指纹」，也不能造出打不开的钱包。
         return try {
-            generateStrongKey()
+            val ctx = appCtxRef
+            // 拿不到 context 时保守处理：不生成强密钥（避免造出打不开的钱包）
+            val strongOk = ctx != null && Biometric.supportsStrongBiometric(ctx)
+            if (!strongOk) {
+                android.util.Log.w(TAG, "本机不支持 Class 3 生物识别（ctx=${ctx != null}），使用无认证密钥")
+                generateFallbackKey()
+            } else {
+                generateStrongKey()
+            }
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "强保护密钥不可用，降级为无认证密钥：${t.message}")
             generateFallbackKey()
         }
+    }
+
+    /** Application context 引用，供能力探测用（由 init 注入）。 */
+    @Volatile private var appCtxRef: android.content.Context? = null
+
+    /** 由 HacdsApp 在启动时调用，注入 context。 */
+    fun attachContext(ctx: android.content.Context) {
+        appCtxRef = ctx.applicationContext
     }
 
     /** 强保护：使用前必须通过生物识别或设备凭据认证。 */
