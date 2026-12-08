@@ -54,6 +54,10 @@ object AndroidKeyVault {
 
     private const val TAG = "AndroidKeyVault"
 
+    /** vault 密文的密钥标识（写进密文前缀，解密时据此选钥匙）。 */
+    private const val TAG_STRONG = "s"        // 强保护：使用前需认证
+    private const val TAG_FALLBACK = "f"      // 降级：不要求认证，仍在 TEE 内
+
     /**
      * 旧别名（v1，不要求认证）。
      * 只用于**识别**旧钱包文件并给出明确提示，绝不用于解密。
@@ -152,27 +156,100 @@ object AndroidKeyVault {
      *   对"创建钱包"这个低频动作来说可以接受。
      */
     fun seal(secret32: ByteArray): String {
-        // ⚠ 2026-12-08 用户反馈「创建失败后面代码是空的」——
-        //   cipher.init / doFinal 在部分 ROM 上会抛 message 为 null 的异常
-        //   （ProviderException、KeyStoreException 的某些子类、甚至 NPE），
-        //   UI 层 `it.message ?: ""` 就显示成空白。这里统一包装成带阶段名的可读信息。
-        val cipher = try {
-            Cipher.getInstance(TRANSFORM)
+        // ⚠ 2026-12-08 用户反馈创建钱包失败，真实错误：
+        //     Key user not authenticated (internal Keystore code: -26)
+        //     KEY_USER_NOT_AUTHENTICATED
+        //
+        //   原因：masterKey() 只在**生成密钥**失败时才降级。但这里的情况是
+        //   强保护密钥**已经存在**（此前某次成功创建过，或设备具备认证能力），
+        //   masterKey() 直接返回它，然后在 cipher.init/doFinal **使用时**因
+        //   缺少认证 token 失败 —— 而创建钱包的路径从不弹生物识别。
+        //
+        //   修法：把「用强密钥加密」整体包起来；只要失败就丢弃本次尝试，
+        //   降级到无认证密钥重试一次。降级密钥仍在 AndroidKeyStore 内
+        //   （受 TEE 保护、不出硬件），只是不要求每次使用前认证。
+        return try {
+            sealWith(secret32, masterKey(), TAG_STRONG)
         } catch (t: Throwable) {
-            throw vaultError("初始化加密器", t)
+            if (!isAuthRelated(t)) throw vaultError("加密私钥", t)
+            // 认证类失败 → 降级重试
+            android.util.Log.w(TAG, "强保护密钥使用失败（${
+                t.message?.take(120) ?: t.javaClass.simpleName
+            }），降级为无认证密钥重试")
+            try {
+                ensureFallbackKey()
+                sealWith(secret32, fallbackKey(), TAG_FALLBACK)
+            } catch (t2: Throwable) {
+                throw vaultError("加密私钥（降级后仍失败）", t2)
+            }
         }
-        try {
-            cipher.init(Cipher.ENCRYPT_MODE, masterKey())
-        } catch (t: Throwable) {
-            throw vaultError("准备密钥", t)
-        }
+    }
+
+    /**
+     * 用给定密钥做一次 AES-GCM 加密。
+     *
+     * 返回格式：`<keyTag>:<ivhex>:<cthex>`
+     *
+     * ⚠ 为什么要带 keyTag：GCM 密文不携带密钥标识，解密时无法判断
+     *   这份密文是用「要求认证的强密钥」还是「无认证降级密钥」加密的，
+     *   选错就会 GCM 认证失败（报 AEADBadTagException），用户只看到
+     *   一句无法理解的错误。带上标识后解密可以精确选钥匙。
+     *
+     *   旧格式（两段 `iv:ct`，无 tag）仍然兼容，按强密钥处理。
+     */
+    private fun sealWith(plain: ByteArray, key: SecretKey, keyTag: String): String {
+        val cipher = Cipher.getInstance(TRANSFORM)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
-        val ct = try {
-            cipher.doFinal(secret32)
-        } catch (t: Throwable) {
-            throw vaultError("加密私钥", t)
+        val ct = cipher.doFinal(plain)
+        return "$keyTag:" + Keystore.hex(iv) + ":" + Keystore.hex(ct)
+    }
+
+    /** 解析 vault 密文 → (keyTag, iv, ct)。兼容旧的两段格式。 */
+    private fun parseSealed(sealed: String): Triple<String, ByteArray, ByteArray> {
+        val parts = sealed.split(":")
+        return when (parts.size) {
+            3 -> Triple(parts[0], Keystore.unhex(parts[1]), Keystore.unhex(parts[2]))
+            2 -> Triple(TAG_STRONG, Keystore.unhex(parts[0]), Keystore.unhex(parts[1]))
+            else -> throw IllegalArgumentException("vault 数据格式错误")
         }
-        return Keystore.hex(iv) + ":" + Keystore.hex(ct)
+    }
+
+    /**
+     * 判断异常是否属于「密钥需要用户认证但拿不到 token」这一类。
+     *
+     * Keystore2 把原因埋在多层 message 里，且没有稳定的异常类型，
+     * 只能靠关键字匹配：KEY_USER_NOT_AUTHENTICATED / code: -26 /
+     * UserNotAuthenticated / KeyPermanentlyInvalidated（锁屏变更导致密钥失效）。
+     */
+    private fun isAuthRelated(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            val m = cur.message ?: ""
+            if (m.contains("NOT_AUTHENTICATED", true) ||
+                m.contains("UserNotAuthenticated", true) ||
+                m.contains("user not authenticated", true) ||
+                m.contains("KeyPermanentlyInvalidated", true) ||
+                m.contains("code: -26")
+            ) return true
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
+    /** 确保降级密钥存在（不存在就生成），返回可用的降级 SecretKey。 */
+    @Synchronized
+    private fun ensureFallbackKey() {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (ks.containsAlias(FALLBACK_KEY_ALIAS)) return
+        generateFallbackKey()
+    }
+
+    private fun fallbackKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return (ks.getEntry(FALLBACK_KEY_ALIAS, null) as KeyStore.SecretKeyEntry).secretKey
     }
 
     /** 把任意 Throwable 包成带阶段名的非空异常，供 UI 直接显示。 */
@@ -196,12 +273,13 @@ object AndroidKeyVault {
      * ```
      */
     fun prepareDecrypt(sealed: String): Cipher {
-        val parts = sealed.split(":")
-        require(parts.size == 2) { "vault 数据格式错误" }
-        val iv = Keystore.unhex(parts[0])
+        val (keyTag, iv, _) = parseSealed(sealed)
+        // 按密文里记录的 keyTag 精确选钥匙 —— GCM 不携带密钥标识，
+        // 选错会 AEADBadTagException，用户只会看到一句看不懂的错误。
+        val key = if (keyTag == TAG_FALLBACK) fallbackKeyOrNull() ?: masterKey() else masterKey()
         val cipher = Cipher.getInstance(TRANSFORM)
         try {
-            cipher.init(Cipher.DECRYPT_MODE, masterKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         } catch (e: KeyPermanentlyInvalidatedException) {
             // 用户改了锁屏/录了新指纹 → 密钥已被系统作废
             throw IllegalStateException(
@@ -212,11 +290,18 @@ object AndroidKeyVault {
         return cipher
     }
 
+    /** 取降级密钥；不存在返回 null（不主动生成，避免解密路径产生副作用）。 */
+    private fun fallbackKeyOrNull(): SecretKey? = try {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (ks.getEntry(FALLBACK_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+    } catch (t: Throwable) {
+        null
+    }
+
     /** 用认证通过的 Cipher 完成解密。 */
     fun finishDecrypt(cipher: Cipher, sealed: String): ByteArray {
-        val parts = sealed.split(":")
-        require(parts.size == 2) { "vault 数据格式错误" }
-        return cipher.doFinal(Keystore.unhex(parts[1]))
+        val (_, _, ct) = parseSealed(sealed)
+        return cipher.doFinal(ct)
     }
 
     /**
