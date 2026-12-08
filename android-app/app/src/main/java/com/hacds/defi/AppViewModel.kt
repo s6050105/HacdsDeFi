@@ -230,6 +230,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshProtocol() {
         val c = _cfg.value; val addr = WalletSession.address ?: return
         viewModelScope.launch {
+            // 顺带校时：节点对 tx 时间戳零容忍，手机时钟快几秒就会被拒
+            // （报 "tx timestamp is in the future"）。用最新块时间做基准。
+            runCatching {
+                NodeApi.latestBlockTime(c.baseNode())?.let { TxBuilder.noteServerTime(it) }
+            }
             runCatching {
                 _protocol.value = NodeApi.protocolOverview(c.baseNode(), c.contract, addr)
                 log("协议状态已刷新")
@@ -342,6 +347,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val st = _vault.value
         if (st != null && n > st.hold) { log("超过钱包持有份额（${st.hold}）"); return }
         viewModelScope.launch {
+            // 构建前校时：节点对 tx 时间戳零容忍（> now 即拒）。
+            // 用户可能长时间没刷新协议状态，这里再同步一次，代价是一次 HTTP。
+            runCatching {
+                NodeApi.latestBlockTime(c.baseNode())?.let { TxBuilder.noteServerTime(it) }
+            }
             val args = listOf(main, "0", "asset-from-to", main, AppConfig.VAULT_ADDR,
                               AppConfig.SHARE_SERIAL.toString(), n.toString())
             // gas 固定 99：asset-from-to 打到合约地址会触发 PayableAsset 钩子，

@@ -69,19 +69,57 @@ object TxBuilder {
      * ⚠ 这是**阻塞**调用（最多等 1 秒）。只能在后台协程里调（本函数确实在
      *   viewModelScope 协程内被调用），不要在 UI 线程直接用。
      */
+    /**
+     * 与节点的时间偏差（秒）。正值 = 本机比节点快多少。
+     *
+     * ⚠ 2026-12-08 用户反馈：质押时报 `tx timestamp is in the future`。
+     *
+     *   节点校验（`chain/src/engine.rs:788`）是**零容忍**的：
+     *       if tx.timestamp() > curtimes() { return "timestamp is in the future" }
+     *   只要手机时钟比节点快 1 秒，交易就会被拒。实测某用户设备快约 17 分钟。
+     *
+     *   之前 `nextTs()` 只防「同一秒内重复构建」，默认系统时钟是准的 ——
+     *   但手机时钟由用户/NTP 自行设置，快几分钟很常见。
+     *
+     *   现在：用节点最新区块时间做基准，算出偏差，生成时间戳时扣掉。
+     *   拿不到基准时退回本地时钟（行为与之前一致）。
+     */
+    @Volatile private var clockSkewSec: Long = 0
+    @Volatile private var clockSynced: Boolean = false
+
+    /** 记录节点最新块时间，算出本机快/慢多少秒。可重复调用。 */
+    fun noteServerTime(serverTs: Long) {
+        if (serverTs <= 0) return
+        clockSkewSec = (System.currentTimeMillis() / 1000) - serverTs
+        clockSynced = true
+    }
+
+    fun isClockSynced(): Boolean = clockSynced
+    fun clockSkew(): Long = clockSkewSec
+
+    /** 校正后的当前时间（秒）。永远不早于 0。 */
+    private fun correctedNowSec(): Long {
+        val t = (System.currentTimeMillis() / 1000) - clockSkewSec
+        // 兜底：万一 serverTs 异常导致算出负数，退回本机时间
+        return if (t > 0) t else System.currentTimeMillis() / 1000
+    }
+
     private fun nextTs(): String {
-        var t = System.currentTimeMillis() / 1000
+        var t = correctedNowSec()
         var prev = lastTs.get()
         if (t <= prev) {
             // 本秒已用过 → 等到下一秒（不超前，符合引擎校验）
-            val waitMs = (prev + 1) * 1000 - System.currentTimeMillis() + 5
+            // ⚠ 等待用**墙钟**，取值用**校正后**的时间：睡眠是物理时间，
+            //   而校正值随墙钟一起前进，两者只是在起点上差了 skew。
+            //   这里多留 30ms 缓冲，避免醒来取整秒时正好跨进节点还没到的那一秒。
+            val waitMs = (prev + 1) * 1000 - (correctedNowSec() * 1000 + (System.currentTimeMillis() % 1000)) + 30
             if (waitMs > 0) Thread.sleep(waitMs.coerceAtMost(2000))
-            t = System.currentTimeMillis() / 1000
+            t = correctedNowSec()
             // 系统时钟回拨兜底：最多再等 5 秒，仍未前进则用当前值（可能撞哈希，但不会发未来时间戳）
             var i = 0
             while (i < 50 && t <= prev) {
                 Thread.sleep(100)
-                t = System.currentTimeMillis() / 1000
+                t = correctedNowSec()
                 i++
             }
         }

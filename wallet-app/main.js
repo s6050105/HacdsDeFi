@@ -135,17 +135,55 @@ function saveCfg(cfg) {
 // 链上只校验 timestamp 不得超前于当前时间（chain/src/verify.rs:107、engine.rs:788），
 // 不校验下限，所以「递增到下一秒再发」是安全的；最多等 1 秒。
 let _lastTxTime = 0;
+
+// 与节点的时间偏差（秒）：正值 = 本机比节点快。
+// ⚠ 2026-12-08 用户反馈：质押报 `tx timestamp is in the future`。
+//   节点零容忍（`chain/src/engine.rs:788`：timestamp > now 即拒），
+//   而 PC 时钟可能被用户或 NTP 调快几分钟。下面 nextTxTime 只防「同秒重复」，
+//   默认时钟是准的 —— 补一个基于节点最新块时间的校正。
+let _clockSkewSec = 0;
+let _clockSynced = false;
+
+/** 记录节点最新块时间（秒），供 nextTxTime 扣除偏差。 */
+function noteServerTime(serverTs) {
+  const s = Number(serverTs);
+  if (!s || s <= 0) return;
+  _clockSkewSec = Math.floor(Date.now() / 1000) - s;
+  _clockSynced = true;
+}
+
+/** 校正后的当前秒。永远不早于 0。 */
+function correctedNowSec() {
+  const t = Math.floor(Date.now() / 1000) - _clockSkewSec;
+  return t > 0 ? t : Math.floor(Date.now() / 1000);
+}
+
+/** 用节点最新块时间校正本地时钟（失败静默，退回本地时间）。 */
+async function syncClock(node) {
+  if (!node) return;
+  try {
+    const base = String(node).replace(/\/+$/, '');
+    const head = await fetch(base + '/query/latest').then(r => r.json());
+    const h = head && head.height;
+    if (h == null || h < 0) return;
+    const blk = await fetch(base + '/query/block/intro?height=' + h).then(r => r.json());
+    if (blk && blk.timestamp) noteServerTime(blk.timestamp);
+  } catch (e) { /* 静默：拿不到就继续用本地时间 */ }
+}
+
 async function nextTxTime() {
-  let t = Math.floor(Date.now() / 1000);
+  let t = correctedNowSec();
   if (t <= _lastTxTime) {
     // 本秒内已经用过 → 等时钟走过下一秒（不能直接 +1，超前时间戳会被节点拒绝）
-    const waitMs = (_lastTxTime + 1) * 1000 - Date.now() + 5;
+    // 等待用墙钟（睡眠是物理时间），取值用校正后的时间。
+    // 留 30ms 缓冲，避免醒来取整秒时正好跨进节点还没到的那一秒。
+    const waitMs = (_lastTxTime + 1) * 1000 - (correctedNowSec() * 1000 + (Date.now() % 1000)) + 30;
     if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
-    t = Math.floor(Date.now() / 1000);
+    t = correctedNowSec();
     // 极端情况：系统时钟回拨导致仍未前进，则继续等（上限 5 秒后放弃单调，用当前值）
     for (let i = 0; i < 50 && t <= _lastTxTime; i++) {
       await new Promise(r => setTimeout(r, 100));
-      t = Math.floor(Date.now() / 1000);
+      t = correctedNowSec();
     }
   }
   _lastTxTime = t;
@@ -615,6 +653,11 @@ function gasMaxFor(mode, req) {
 
 // 构建交易：req = { mode, args: [...], keyPath, fee, gasMax }
 handle('tx:build', async (_e, req) => {
+  // 构建前校时：节点对 tx 时间戳零容忍（> now 即拒，
+  // 报 "tx timestamp is in the future"）。PC 时钟可能被调快，
+  // 用节点最新块时间做基准。失败静默，退回本地时间。
+  if (req && req.node) await syncClock(req.node);
+
   const env = {};
   if (sessionKeyHex) {                       // 优先内存私钥，绝不落盘
     env.HACDS_SIGN_KEY_HEX = sessionKeyHex;

@@ -178,6 +178,33 @@ object NodeApi {
         }
     }
 
+    /**
+     * 取节点最新区块的时间戳（秒），用于校正本机时钟。
+     *
+     * ⚠ 2026-12-08：节点对 tx 时间戳**零容忍** ——
+     *   `chain/src/engine.rs:788`: if tx.timestamp() > curtimes() → 直接拒绝，
+     *   报 "tx timestamp ... is in the future"。手机时钟快几秒就会中招
+     *   （实测有用户快约 17 分钟），表现为质押/转账全部失败。
+     *
+     * 这里用最新块时间作基准。块时间略早于当前时间（平均落后半个出块周期
+     * ≈150 秒），所以校正后本机时间会**偏保守**（略慢于真实时间）——
+     * 这个方向是安全的：宁可时间戳旧一点被当作正常，也不要超前被拒。
+     */
+    suspend fun latestBlockTime(node: String): Long? {
+        if (node.isBlank()) return null
+        return try {
+            val base = node.trimEnd('/')
+            val head = Http.getJsonAsync("$base/query/latest")
+            val h = head.optLong("height", -1)
+            if (h < 0) return null
+            val blk = Http.getJsonAsync("$base/query/block/intro?height=$h")
+            val ts = blk.optLong("timestamp", 0)
+            if (ts > 0) ts else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     // ---- 广播 / 校验 / 翻译 ----
 
     suspend fun broadcast(node: String, hex: String): JSONObject {
