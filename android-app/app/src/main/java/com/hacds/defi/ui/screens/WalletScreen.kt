@@ -186,7 +186,14 @@ fun WalletScreen(vm: AppViewModel) {
                     if (password.length < 12) { msg = tr("x_pwMin"); return@TextButton }
                     vm.createWallet("random", password, label)
                         .onSuccess { msg = tr("x_created", it); dialog = null; password = ""; label = "" }
-                        .onFailure { msg = tr("x_createFail", it.message ?: "") }
+                        // message 为 null 的异常很常见（NPE / native / OOM），
+                        // 裸用 it.message ?: "" 会显示成「创建失败：」后面空白。
+                        // 这里退回异常类名，至少让用户能回报线索。
+                        .onFailure {
+                            val detail = it.message?.takeIf { m -> m.isNotBlank() }
+                                ?: "${it.javaClass.simpleName}（无详细信息）"
+                            msg = tr("x_createFail", detail)
+                        }
                 }) { Text(tr("btn_ok")) }
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text(tr("btn_cancel")) } },

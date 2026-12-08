@@ -152,11 +152,36 @@ object AndroidKeyVault {
      *   对"创建钱包"这个低频动作来说可以接受。
      */
     fun seal(secret32: ByteArray): String {
-        val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, masterKey())
+        // ⚠ 2026-12-08 用户反馈「创建失败后面代码是空的」——
+        //   cipher.init / doFinal 在部分 ROM 上会抛 message 为 null 的异常
+        //   （ProviderException、KeyStoreException 的某些子类、甚至 NPE），
+        //   UI 层 `it.message ?: ""` 就显示成空白。这里统一包装成带阶段名的可读信息。
+        val cipher = try {
+            Cipher.getInstance(TRANSFORM)
+        } catch (t: Throwable) {
+            throw vaultError("初始化加密器", t)
+        }
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, masterKey())
+        } catch (t: Throwable) {
+            throw vaultError("准备密钥", t)
+        }
         val iv = cipher.iv
-        val ct = cipher.doFinal(secret32)
+        val ct = try {
+            cipher.doFinal(secret32)
+        } catch (t: Throwable) {
+            throw vaultError("加密私钥", t)
+        }
         return Keystore.hex(iv) + ":" + Keystore.hex(ct)
+    }
+
+    /** 把任意 Throwable 包成带阶段名的非空异常，供 UI 直接显示。 */
+    private fun vaultError(stage: String, t: Throwable): IllegalStateException {
+        val msg = t.message?.takeIf { it.isNotBlank() }
+            ?: t.cause?.message?.takeIf { it.isNotBlank() }
+        val desc = if (msg != null) "$stage 失败：$msg"
+                   else "$stage 失败（${t.javaClass.simpleName}，无详细信息）"
+        return IllegalStateException("本机密钥库不可用 — $desc", t)
     }
 
     /**

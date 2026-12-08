@@ -61,11 +61,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 用 addressOrThrow 而不是 addressOf：后者失败只返回 null，
         // 上层只能报「无法派生地址」，真正的失败原因（native 库没加载 /
         // 引擎 panic）会被完整吞掉，用户无从自查、我们也拿不到线索。
-        val addr = TxBuilder.addressOrThrow(Keystore.hex(secret))
-        walletStore.saveWithVault(secret, addr, label)
-        WalletSession.unlock(addr, Keystore.hex(secret), label)
+        val addr = try {
+            TxBuilder.addressOrThrow(Keystore.hex(secret))
+        } catch (e: Throwable) {
+            // ⚠ 2026-12-08 用户反馈「创建失败后面代码是空的」——
+            //   有些异常（NPE / UnsatisfiedLinkError / OutOfMemory）的 message 是 null，
+            //   UI 层 `it.message ?: ""` 就显示成空。这里保证 message 永远非空，
+            //   同时把异常类名带出来，便于定位是哪一层失败。
+            throw IllegalStateException(errText("派生地址", e), e)
+        }
+        try {
+            walletStore.saveWithVault(secret, addr, label)
+        } catch (e: Throwable) {
+            throw IllegalStateException(errText("保存钱包", e), e)
+        }
+        try {
+            WalletSession.unlock(addr, Keystore.hex(secret), label)
+        } catch (e: Throwable) {
+            throw IllegalStateException(errText("解锁钱包", e), e)
+        }
         refreshWallets()
         addr
+    }
+
+    /**
+     * 把任意 Throwable 转成**非空**的可读描述。
+     *
+     * message 为 null 的异常很常见（NPE、native 错误、OOM），
+     * 而 UI 层用的是 `it.message ?: ""` —— 直接显示成空白，
+     * 用户看到的只有「创建失败：」，没有任何线索。
+     */
+    private fun errText(stage: String, e: Throwable): String {
+        val msg = e.message?.takeIf { it.isNotBlank() }
+            ?: e.cause?.message?.takeIf { it.isNotBlank() }
+        val head = "$stage 失败"
+        return if (msg != null) "$head：$msg" else "$head（${e.javaClass.simpleName}，无详细信息）"
     }
 
     fun importWallet(content: String, password: String?, label: String): Result<String> = runCatching {
