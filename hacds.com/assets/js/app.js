@@ -104,6 +104,16 @@
   });
 
   function bindUI() {
+    // ⚠ 必须声明在最前面。
+    //   2026-12-08 用户反馈「合约池点加载没反应」，控制台报：
+    //     ReferenceError: Cannot access 'on' before initialization
+    //   原因：`const on` 原本声明在本函数中部（金库区块之后），
+    //   但金库区块在它**之前**就调用了 on(...) —— const 有暂时性死区，
+    //   先用后声明直接抛 ReferenceError，bindUI 整个中断，
+    //   后面所有绑定（含 btnLoadPool / btnMint / btnRedeem）全部失效。
+    //   表现就是：界面能显示，但按钮点了没反应。
+    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
+
     $('#btnConnect').addEventListener('click', doConnect);
     $('#btnConnect2').addEventListener('click', doConnect);
     $('#btnRefresh').addEventListener('click', refreshAll);
@@ -151,8 +161,7 @@
     on('#btnVaultRefresh', async () => { await refreshVault(true); renderVaultPanel(); });
 
     /* ---------- 资金：HAC / hacds 与合约的充提 ---------- */
-    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
-
+    // （on 辅助函数已在函数开头声明，见上方注释）
     on('#btnFundHacIn', () => runFund('hac-in'));
     on('#btnFundHacOut', () => runFund('hac-out'));
     on('#btnFundDsIn', () => runFund('ds-in'));
