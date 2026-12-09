@@ -176,6 +176,23 @@ def build_description(extra, req, contract):
     if not isinstance(extra, dict):
         return {"kind": "unknown", "summary": "无法识别的交易"}
 
+    # redeem-hacd（2026-12-09）：用 hacds 赎回 HACD。
+    # ⚠ 必须给出可读摘要 —— 钱包在签名前要展示「这笔交易做什么」，
+    #   返回 unknown 等于让用户盲签。
+    if extra.get("mode") == "redeem-hacd":
+        r0 = req or {}
+        names = r0.get("names") or []
+        to_addr = r0.get("to") or r0.get("main")
+        return {
+            "kind": "redeem-hacd",
+            "summary": ("用 hacds 赎回 %d 颗钻石（%s），到账地址 %s。"
+                        "高分钻石会加收溢价，实际扣减以链上结算为准。"
+                        % (len(names), ",".join(names), to_addr)),
+            "contract": contract,
+            "names": names,
+            "to": to_addr,
+        }
+
     fn = extra.get("fn")
     if fn:
         human = _FN_HUMAN.get(fn, fn)
@@ -268,7 +285,7 @@ DEFAULT_NODE = "http://127.0.0.1:8082"
 
 #: /health 会返回这个值，用于远程确认服务器跑的是哪一版脚本。
 #: Python 不热加载，改了脚本必须重启进程；改脚本时顺手改这里。
-SERVER_VERSION = "2026-11-11.2"
+SERVER_VERSION = "2026-12-09.1"
 DEFAULT_TXBUILD = "/opt/hacash_fullnode/target/release/hacds_txbuild"
 
 ADDR_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{26,36}$")
