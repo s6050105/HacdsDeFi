@@ -1161,7 +1161,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val names = a.optString("diamonds", a.optString("diamond", ""))
 
                 val text = when {
-                    hac.isNotEmpty() && hac != "0" -> "$hac HAC"
+                    // ⚠ 链上 "hacash" 是「值:精度」格式（如 49025:247 = 4902.5 HAC），
+                    //   直接拼接会显示成原始字段。用与首页一致的格式化。
+                    hac.isNotEmpty() && hac != "0" ->
+                        com.hacds.defi.ui.screens.formatHac(hac) + " HAC"
                     sat.isNotEmpty() && sat != "0" -> "$sat SAT"
                     asset != null -> "${asset.optString("amount")} × " +
                             tr_("otc_serialN", asset.optString("serial"))

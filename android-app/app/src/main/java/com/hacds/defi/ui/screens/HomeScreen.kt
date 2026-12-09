@@ -168,14 +168,41 @@ fun LoanStatusCard(proto: com.hacds.defi.net.NodeApi.ProtocolOverview?, vm: AppV
 }
 
 /** zhu（"hac:zhu" 或裸数字）→ HAC 字符串。 */
+/**
+ * Hacash 节点返回的 `hacash` 字段是 **`值:精度`** 格式（不是「整数:小数」）。
+ *
+ * 换算公式（与官网 `api.js:parseHac` 一致，`chain/src/...` 同此定义）：
+ *
+ *     HAC   = 值 / 10^(248 - 精度)
+ *     zhu   = 值 × 10^(精度 - 240)        因 1 HAC = 10^8 zhu，248-240=8
+ *
+ * 例：`49025:247` → 49025 / 10^1 = 4902.5 HAC ✓
+ *     `33042751207147464:233` → 3304275120.71474648 HAC ✓
+ *
+ * ⚠ 2026-12-09 修复：原实现把两个字段当成「整数 HAC : 小数 zhu」，
+ *   即 `h × 1e8 + z`。对 `33042751207147464:233` 会算出
+ *   33042751207147464e8 + 233 zhu ≈ 3.3e16 HAC —— 用户实际只有 107.93 HAC，
+ *   却显示成 107932802039342984.00000233。**差 1e15 倍。**
+ *   这个 bug 在平时余额小的时候不容易暴露，所以一直没被发现。
+ */
 fun formatHac(v: String?): String {
     if (v.isNullOrBlank()) return "—"
     return try {
-        val zhu = if (v.contains(':')) {
-            val (h, z) = v.split(":")
-            BigInteger(h).multiply(BigInteger.valueOf(100_000_000L))
-                .add(BigInteger(z.ifEmpty { "0" }))
-        } else v.toBigInteger()
+        val idx = v.indexOf(':')
+        val zhu: BigInteger = if (idx < 0) {
+            // 无精度字段：按 zhu 原样
+            v.trim().toBigInteger()
+        } else {
+            val value = BigInteger(v.substring(0, idx).trim())
+            val precision = v.substring(idx + 1).trim().toIntOrNull() ?: 0
+            // zhu = value × 10^(precision-240)；指数为负时整除收集误差
+            val exp = precision - 240
+            if (exp >= 0) {
+                value.multiply(BigInteger.TEN.pow(exp))
+            } else {
+                value.divide(BigInteger.TEN.pow(-exp))
+            }
+        }
         Units.zhuToHacString(zhu)
     } catch (e: Exception) {
         v
