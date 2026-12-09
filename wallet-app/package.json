@@ -1,6 +1,6 @@
 {
   "name": "hacds-defi-wallet",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "HacdsDeFi 可视化控制台 —— HACD 兑换 hacds、AMM、借贷、HAC 存取",
   "main": "main.js",
   "author": "HacdsDeFi",
@@ -27,6 +27,8 @@
       "localnode.js",
       "keccak.js",
       "hacd-transfer.js",
+      "txhistory.js",
+      "contract-decode.js",
       "vendor/**/*",
       "renderer/*.js",
       "renderer/*.css",
@@ -36,8 +38,15 @@
     ],
     "extraResources": [
       {
-        "from": "bin/hacds_txbuild.exe",
-        "to": "bin/hacds_txbuild.exe"
+        "from": "build/extra/bin",
+        "to": "bin"
+      },
+      {
+        "from": "build/extra/services",
+        "to": "services",
+        "filter": [
+          "*.py"
+        ]
       }
     ],
     "win": {

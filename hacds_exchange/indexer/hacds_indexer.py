@@ -39,6 +39,10 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from hacds_txindex import TxIndex, TXINDEX_DB as _TXDB
+
+# 交易明细索引实例（serve 模式下由 main() 创建；未启用时为 None）
+TXIDX = None
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
@@ -65,6 +69,8 @@ LOAN_FNS = [
 LIQ_HEALTH_MAX = 200
 
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch.json")
+# 交易明细索引（2026-12-12）：钱包的交易历史查这里，而不是自己扫链。
+# 库路径由 hacds_txindex.TXINDEX_DB 提供（同目录 txindex.db）。
 
 #: CORS 来源白名单（M-4）。空集合 = 不发送任何 CORS 头 = 浏览器端一律拒绝跨站读取。
 #: 需要让某个前端跨站访问时，把其 origin 加进来（如 "https://hacds.com"）。
@@ -1130,7 +1136,34 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/health":
                 return self._send({"ok": True, "service": "hacds-indexer",
                                    "head": IDX.last_scanned,
-                                   "watched": len(IDX.addresses())})
+                                   "watched": len(IDX.addresses()),
+                                   "txindex": TXIDX.stats() if TXIDX else None})
+
+            # ---- 交易明细查询（2026-12-12）----
+            # 钱包的交易历史走这里，毫秒级，不用自己扫链。
+            #   /txlist?kind=swap,lp-add&limit=50&since=<ts>&until=<ts>
+            #   /txstats  看索引进度
+            if path == "/txlist":
+                if not TXIDX:
+                    return self._send({"ret": 1, "err": "txindex not ready"})
+                kind = (qs.get("kind") or [None])[0]
+                limit = int((qs.get("limit") or ["100"])[0])
+                since = (qs.get("since") or [None])[0]
+                until = (qs.get("until") or [None])[0]
+                # actor：按发起地址过滤（2026-12-12）。钱包首页只看自己的流水。
+                actor = (qs.get("actor") or [None])[0]
+                recs = TXIDX.query(
+                    kind=kind, limit=min(limit, 1000),
+                    since_ts=int(since) if since else None,
+                    until_ts=int(until) if until else None,
+                    actor=actor or None,
+                )
+                return self._send({"ret": 0, "list": recs, "count": len(recs)})
+
+            if path == "/txstats":
+                if not TXIDX:
+                    return self._send({"ret": 1, "err": "txindex not ready"})
+                return self._send({"ret": 0, **TXIDX.stats()})
             # ---- 运维监控：驻留积分 vs 真实储备 ----
             #
             # loan_borrow 是「积分先行、转出在后」。借款人若不转出，积分暂留
@@ -1307,14 +1340,38 @@ def main():
     ap.add_argument("--interval", type=int, default=60, help="serve 模式轮询秒数")
     ap.add_argument("--workers", type=int, default=4,
                     help="并发扫块线程数（串行约 2.6 块/秒；节点侧均为只读 GET）")
+    ap.add_argument("--tx-db", default="", help="交易索引库路径（默认同目录 txindex.db）")
+    ap.add_argument("--tx-from", type=int, default=801000,
+                    help="交易索引起始高度（默认 801000 = 首次注池高度；"
+                         "合约部署在 800000，首次 add_liquidity 在 801040）")
+    ap.add_argument("--no-txindex", action="store_true",
+                    help="不启用交易索引（只做台账/续租）")
     args = ap.parse_args()
 
     if args.cmd == "selftest":
         sys.exit(selftest())
 
-    global READ_ONLY
+    global READ_ONLY, TXIDX
     READ_ONLY = bool(args.read_only)
     IDX = Indexer(args.node, args.contract, args.state, args.window, args.workers)
+
+    # ---------- 交易明细索引（2026-12-12）----------
+    # 钱包的交易历史改查这里。首次会从 --tx-from 指的高度扫到链头
+    # （约 1 万块，实测 2 分钟），之后每轮只补新增块。
+    _txdb = getattr(args, "tx_db", "") or _TXDB
+    _txfrom = int(getattr(args, "tx_from", 0) or 0)
+    if getattr(args, "no_txindex", False):
+        TXIDX = None
+        print("[indexer] 交易索引已禁用（--no-txindex）", flush=True)
+    else:
+      try:
+        TXIDX = TxIndex(args.node, args.contract.split(",")[0], _txdb,
+                        start_height=_txfrom, workers=args.workers,
+                        log=lambda m: print(m, flush=True))
+        print("[indexer] 交易索引已就绪: %s (起点 %d)" % (_txdb, _txfrom), flush=True)
+      except Exception as _e:                                      # noqa: BLE001
+        TXIDX = None
+        print("[indexer] 交易索引初始化失败: %s" % _e, flush=True)
     # 2026-11-20：从 --contract "A,B" 里认出金库合约 B。
     #   约定：--vault 显式传入优先；否则取 --contract 列表里的**第二个**地址
     #   （安装脚本就是按 "A,B" 顺序传的）。
@@ -1340,6 +1397,35 @@ def main():
 
     if args.cmd == "serve":
         stop = threading.Event()
+
+        # 交易索引后台线程（2026-12-12）：
+        #   · 启动后先追平（首次约 2 分钟），之后每 60 秒补新增块
+        #   · 独立 daemon 线程，扫得慢也不挡 HTTP 服务
+        if TXIDX:
+            def _tx_poller():
+                backoff = 60
+                while not stop.is_set():
+                    try:
+                        n = TXIDX.sync()
+                        if n and n > 0:
+                            print("[indexer] 交易索引 +%d 条" % n, flush=True)
+                        # 成功一轮就复位退避：正常状态下追平后每 60 秒增量
+                        backoff = 60
+                    except Exception as e:                         # noqa: BLE001
+                        # ⚠ 失败要退避重试，不能固定 60 秒（2026-12-12）。
+                        #   节点 RPC 打满时，sync() 扫到一半抛异常退出，
+                        #   如果 60 秒后又立刻全速扫，会和主线程继续抢节点
+                        #   → 反复失败、永远追不平。
+                        #   指数退避到最多 10 分钟，给节点喘息。
+                        print("[indexer] 交易索引同步失败: %s（%d 秒后重试）"
+                              % (e, backoff), flush=True)
+                        stop.wait(backoff)
+                        backoff = min(backoff * 2, 600)
+                        continue
+                    stop.wait(60)
+            threading.Thread(target=_tx_poller, daemon=True).start()
+            print("[indexer] 交易索引线程已启动", flush=True)
+
         t = threading.Thread(target=poller, args=(IDX, args.interval, stop), daemon=True)
         t.start()
         print(f"[indexer] serving on {args.host}:{args.port}  node={args.node}")

@@ -15,6 +15,7 @@ const hacd = require('./hacd-transfer.js');
 const { HacdsIndexer } = require('./indexer');
 const { LocalNodeManager } = require('./localnode');
 const { NodeUpdater } = require('./updatecheck');
+const { TxHistory } = require('./txhistory');
 
 let win = null;
 let nodeUpdater = null;
@@ -329,6 +330,37 @@ const PINNED_ORIGINS = [
 // 仅调试用：允许本机回环。生产运行不得置位。
 const ALLOW_LOOPBACK = process.env.HACDS_ALLOW_LOOPBACK === '1';
 
+/* ---------------------------------------------------------------------------
+   本地服务端点（2026-12-10）
+   ---------------------------------------------------------------------------
+   钱包内置全节点后，「全本地运行」要在生产环境可用，不能再依赖
+   HACDS_ALLOW_LOOPBACK 这个调试开关。
+
+   安全边界：
+     · 只认这三个**固定端口**，不放行 127.0.0.1 整段
+       （H-5 修的正是「渲染层可探测本机任意端口」这个洞）
+     · 只认 127.0.0.1，不认 localhost / 0.0.0.0 / 局域网地址
+       —— 避免通过 hosts 或代理把请求引到别处
+     · 协议固定 http（这几个服务不提供 TLS）
+
+   与 ALLOW_LOOPBACK 的关系：那个开关仍然控制「用户配置里的任意回环地址」，
+   这里是一份独立的、写死在代码里的最小白名单，两者互不放大。
+   --------------------------------------------------------------------------- */
+const LOCAL_SERVICE_ORIGINS = new Set([
+  'http://127.0.0.1:8082',   // 全节点 RPC
+  'http://127.0.0.1:8124',   // 索引器
+  'http://127.0.0.1:8125',   // 交易构建服务
+]);
+
+/** 是否是内置本地服务（固定端口白名单）。 */
+function isLocalServiceOrigin(u) {
+  try {
+    const origin = (u instanceof URL) ? u.origin
+      : new URL(String(u)).origin;
+    return LOCAL_SERVICE_ORIGINS.has(origin);
+  } catch (e) { return false; }
+}
+
 /**
  * 判断一个 hostname 是否落在保留/内网段。
  * 防 SSRF：即便用户配置里写了内网地址，也不允许实际发起请求。
@@ -373,6 +405,11 @@ function endpointAllowed(url) {
 
   // 1) 硬编码白名单（按 origin 比对）
   if (PINNED_ORIGINS.includes(u.origin)) return { ok: true };
+
+  // 1.5) 内置本地服务（固定端口白名单，2026-12-10）
+  //      放在「必须 https」之前 —— 这几个服务本来就是明文 http，
+  //      且只监听 127.0.0.1，不经过网络。
+  if (isLocalServiceOrigin(u)) return { ok: true };
 
   // 2) 用户自建节点：必须来自**已保存的**配置，且不能是内网
   const cfg = loadCfg() || {};
@@ -542,6 +579,19 @@ function sanitizeCfg(cfg) {
     try { u = new URL(s); } catch { return null; }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
 
+    /* 内置本地服务地址**不允许落盘**（2026-12-10）。
+       本地节点是启动时才拉起的临时服务，存进去下次开钱包会连不上。
+       这里不 return null（那会让整个保存失败、用户不知所措），
+       而是**回退到官方远程地址** —— 用户的实际诉求是「能用」，
+       存一个永远连不上的本地地址只会把钱包搞坏。
+
+       渲染层本来也做了「切到本地时不存本地地址」的保护
+       （见 app.js 的 #saveNet），这里是第二道防线。 */
+    if (isLocalServiceOrigin(u)) {
+      out[k] = (k === 'indexer') ? INDEXER_DEFAULT : NODE_DEFAULT;
+      continue;
+    }
+
     // 外部端点必须 https（明文只留给本机调试）
     const loopback = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(u.hostname);
     if (u.protocol === 'http:' && !(loopback && ALLOW_LOOPBACK)) return null;
@@ -621,13 +671,56 @@ handle('localnode:start', async (_e, opts) => {
     contract: o.contract || contractOfCfg(),
     keeper: o.keeper || null,
   });
+  // 用户手动启动也算「想用本地」，开启自动切换
+  if (o.auto !== false) startAutoSwitch();
   return st;
 });
 
 handle('localnode:stop', async () => {
   if (!localNode) return { enabled: false };
+  stopAutoSwitch();
   return await localNode.stop();
 });
+
+/* ---- 本地节点自动启动 + 就绪后切换（2026-12-09）----
+ *
+ * 用户定的策略：
+ *   · 启动时自动跑全节点和索引器，**未追平时一律用远程节点**
+ *   · 追平（落后 ≤ READY_GAP 块 + 高度在长 + VM 可用）后**自动切本地**
+ *   · 写操作照常走当前节点，不因本地没就绪就拦住用户
+ *   · 本地起不来只标黄，不弹窗
+ *
+ * 关键：切换是**主动推给渲染进程**的，不是渲染进程轮询。
+ * 因为 cfg.node 存在渲染进程的 S.cfg 里，主进程改了文件不影响正在跑的页面，
+ * 必须显式通知它换地址并清缓存。 */
+let autoSwitchTimer = null;
+let lastSwitchedTo = null;      // 'remote' | 'local'，避免重复推送
+
+function startAutoSwitch() {
+  if (autoSwitchTimer) return;
+  autoSwitchTimer = setInterval(() => {
+    try {
+      if (!localNode) return;
+      const st = localNode.getState();
+      const want = st.readyForUsing ? 'local' : 'remote';
+      if (want === lastSwitchedTo) return;   // 状态没变，不打扰渲染进程
+      lastSwitchedTo = want;
+      try {
+        win && win.webContents.send('node:switch', {
+          target: want,
+          localHeight: st.height,
+          remoteHeight: st.remoteHeight,
+          gap: st.gap,
+        });
+      } catch (e) { /* 窗口还没建好，下次再说 */ }
+    } catch (e) { /* 忽略 */ }
+  }, 5000);
+}
+
+function stopAutoSwitch() {
+  if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null; }
+  lastSwitchedTo = null;
+}
 
 /**
  * 启动 keeper（2026-12-09）。
@@ -713,6 +806,21 @@ handle('key:addr', async (_e, p) => {
 // ⚠ H-5：把 http:get 限制在用户配置的「节点 / 索引器」两个端点上。
 // 原实现把任意 url 直接透传，渲染层被控时可当内网探测与数据外带通道
 // （如读 http://127.0.0.1:<port>/…，再把结果经 buildTx 的错误回显带出）。
+//
+// ⚠ 2026-12-10：本地节点的两个端口要单独放进来。
+//   钱的配置里**故意不存**本地地址（否则下次开钱包连不上），
+//   所以 cfg.node 永远是远程的 —— 自动切到本地后白名单就不认了，
+//   表现为「节点不可达：endpoint not allowed」。
+//
+//   安全性：本地端口是我们自己拉起的服务进程，端口号固定，逐个精确匹配，
+//   **不放开 127.0.0.1 整段** —— 否则 H-5 修的正是这个洞（渲染层可探测
+//   本机任意端口）。这里只多认 8082/8124/8125 三个已知端口。
+const LOCAL_ENDPOINTS = [
+  'http://127.0.0.1:8082',   // 全节点 RPC
+  'http://127.0.0.1:8124',   // 索引器
+  'http://127.0.0.1:8125',   // 交易构建服务
+];
+
 function isAllowedEndpoint(u) {
   try {
     const t = new URL(String(u));
@@ -720,6 +828,7 @@ function isAllowedEndpoint(u) {
     const allowed = [
       cfg.node, cfg.indexer,
       'https://explorer.hacash.org',
+      ...LOCAL_ENDPOINTS,
     ].filter(Boolean).map(s => { try { return new URL(s).origin; } catch { return null; } }).filter(Boolean);
     // 只比 origin（协议+主机+端口），路径任意
     return allowed.includes(t.origin);
@@ -1508,6 +1617,57 @@ handle('asset:overview', async (_e, { node, contract, address }) => {
 });
 
 // ---- HACD 批量详情（供收藏视图：visual_gene 等）----
+/* ---- HACD 分数批量查询（2026-12-10）----
+ *
+ * 交易历史里需要显示「这笔存取涉及多少 hacds」。
+ * hacds 数量 = Σ(每颗钻石的分数) × SCORE_SCALE(1e8)，
+ * 但节点只给 number + visual_gene，**不给分数** —— 分数要用内核算法现算。
+ *
+ * 这里只负责取基因数据；算分在前端（renderer/diamond-score.js 已有实现）。
+ * 返回 { name, number, visual_gene } 的列表，前端拿去做 DiamondScore.analyse。
+ *
+ * 加缓存：钻石的分数是固有属性，永不变，没必要重复查。 */
+const _diamondGeneCache = new Map();     // name -> {number, visual_gene}
+
+handle('hacd:genes', async (_e, { node, names }) => {
+  try {
+    const base = String(node || NODE_DEFAULT).replace(/\/+$/, '');
+    const want = (names || []).filter(n => /^[A-Z]{6}$/.test(n));
+    if (!want.length) return { ok: true, list: [] };
+
+    const out = [];
+    const todo = [];
+    for (const n of want) {
+      const c = _diamondGeneCache.get(n);
+      if (c) out.push({ name: n, ...c });
+      else todo.push(n);
+    }
+
+    /* ⚠ 全部查完，不再只取前 20 个（2026-12-12）。
+       原来 `todo.slice(0, 20)` + 返回 pending，前端根本不处理 pending ——
+       批量存入（首次注池 100 颗）时，超出 20 的钻石拿不到基因，
+       分数算成 0，金额补不上，界面上就退回显示「1 HACD」。
+       用户看到的「重启后变成 1 HACD」就是这个：缓存空了，
+       而每次只补 20 颗，剩下的永远是原始数量。
+       并发 10 一路查完，几十颗也只要几百毫秒。 */
+    for (let i = 0; i < todo.length; i += 10) {
+      const chunk = todo.slice(i, i + 10);
+      await _sandboxAcquire();
+      try {
+        const rs = await Promise.all(chunk.map(nm =>
+          httpGetJson(`${base}/query/diamond?name=${nm}`).catch(() => null)));
+        for (const d of rs) {
+          if (!d || !d.name) continue;
+          const rec = { number: d.number, visual_gene: d.visual_gene };
+          _diamondGeneCache.set(d.name, rec);
+          out.push({ name: d.name, ...rec });
+        }
+      } finally { _sandboxRelease(); }
+    }
+    return { ok: true, list: out };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
 handle('hacd:details', async (_e, { node, names }) => {
   try {
     const base = node.replace(/\/$/, '');
@@ -1520,6 +1680,150 @@ handle('hacd:details', async (_e, { node, names }) => {
       for (const d of rs) if (d && d.name) out.push(d);
     }
     return { ok: true, list: out };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+/* ---- 交易历史（2026-12-10）----
+ *
+ * 本地缓存 + 增量扫描，见 txhistory.js 的设计说明。
+ * 首次调用会扫最近 window 块（默认 5000），之后只补新增块。
+ * 扫描是**串行**的（节点 sandboxcall 有并发上限），所以放在主进程做，
+ * 渲染层只负责显示。 */
+let txHistory = null;
+function ensureTxHistory() {
+  if (!txHistory) {
+    txHistory = new TxHistory({
+      stateDir: app.getPath('userData'),
+      log: (s) => console.log(s),
+    });
+  }
+  return txHistory;
+}
+
+/** 只读缓存，不触发扫描 —— 界面一进来先用它渲染，避免空白等待。 */
+/* ---- 索引器交易查询（2026-12-12）----
+ *
+ * 优先走索引器（毫秒级），不可用时回退本地扫链（几十秒）。
+ *
+ * 为什么要有回退：用户可能用远程索引器、也可能自己没跑索引器。
+ * 交易历史是增强功能，不能因为索引器没起就整个不可用。
+ *
+ * 索引器地址来自配置 cfg.indexer（默认 indexer.hacds.com 或本地 8124）。
+ * 超时设短一点（3 秒）：不可用就赶紧回退，别让界面干等。 */
+/* scope → 索引器要查的 kind 列表（2026-12-12）
+ *
+ * ⚠ 必须与索引器实际写入的 kind 一致：
+ *   · 索引器把 swap 拆成了 swap-buy / swap-sell（按方向）
+ *   · 旧的 'swap' 仍保留，兼容历史库
+ * 不同步会出现「索引器有数据、前端查不到」的静默失败 —— 踩过一次。 */
+const SCOPE_TO_KINDS = {
+  swap: 'swap,swap-buy,swap-sell,lp-add,lp-remove,lp-claim',
+  hacd: 'hacd-in,hacd-out,hacd-recv,hacd-send',
+  all: '',       // 空 = 全部
+};
+
+async function fetchFromIndexer({ indexer, scope, limit, address }) {
+  if (!indexer) return null;
+  const base = String(indexer).replace(/\/+$/, '');
+  const kinds = SCOPE_TO_KINDS[scope] != null ? SCOPE_TO_KINDS[scope] : '';
+  let url = `${base}/txlist?limit=${Math.min(limit || 200, 500)}`;
+  if (kinds) url += `&kind=${encodeURIComponent(kinds)}`;
+  /* ⚠ 必须带 actor（2026-12-12）。
+     索引器原来不看地址，`mine` 模式返回的是全网所有人的流水 ——
+     用户在自己钱包的「最近活动」里看到陌生人的合约交互，
+     是严重的数据串扰。传了 actor 就只返回自己发起的记录。
+     传空地址（未解锁）时不过滤，走 pool 语义。 */
+  if (address) url += `&actor=${encodeURIComponent(address)}`;
+  try {
+    const d = await httpGetJsonRetry(url, 3000);
+    if (!d || d.ret !== 0 || !Array.isArray(d.list)) return null;
+    return d.list.map((x) => ({
+      hash: x.hash,
+      height: x.height,
+      ts: x.ts,
+      kind: x.kind,
+      fn: x.fn || '',
+      amount: x.amount || '',
+      unit: x.unit || '',
+      amountOut: x.amount_out || '',
+      unitOut: x.unit_out || '',
+      // 索引器存的是原始整数（zhu / atoms），与本地扫链口径一致
+      isZhu: Number(x.is_zhu) === 1,
+      names: Array.isArray(x.names) ? x.names : [],
+      counterparty: x.counterparty || '',
+      params: [],
+      mine: true,          // 索引器只收合约相关交易，都是"相关的"
+    }));
+  } catch (e) {
+    return null;
+  }
+}
+
+handle('txhistory:list', async (_e, { address, contract, limit, scope, indexer, dataScope }) => {
+  try {
+    // 诊断日志（2026-12-12）：钱包查交易历史出问题时看这里
+    console.log('[txlist] 请求 scope=' + scope + ' limit=' + limit + ' indexer=' + indexer);
+    /* ① 优先索引器（毫秒级）。
+     *
+     * ⚠ 索引器地址优先用**本地**的（2026-12-12）：
+     *   钱包内置索引器跑在 127.0.0.1:8124，交易索引就在那里。
+     *   而 cfg.indexer 默认是远程 indexer.hacds.com，它没有 /txlist
+     *   接口，查了必然失败、回退到慢速扫链。
+     *
+     *   顺序：
+     *     1. 显式传入的 indexer（前端已按节点来源切换好的）
+     *     2. 本地索引器（钱包自己拉起的）
+     *     3. 配置里的 indexer（远程兜底）
+     *   本地索引器健康检查只花几十毫秒，失败就当没有。 */
+    const LOCAL_IDX = 'http://127.0.0.1:8124';
+    /* 探测本地索引器是否可用（有 txindex 字段才算）。
+       前端传来的 indexer 也只在指向本地时采信 —— 远程的没有 /txlist。 */
+    let fromIdx = null;
+    /* 只有「我的流水」才按地址过滤（2026-12-12）。
+       dataScope==='pool' 是公共流水（全体用户与合约的交互，公开数据），
+       不能过滤；其它情况传 address，让索引器只返自己发起的记录。 */
+    const filterAddr = (dataScope === 'pool') ? '' : (address || '');
+    const tryLocal = async () => {
+      const h = await httpGetJson(LOCAL_IDX + '/health', 1500).catch(() => null);
+      if (!h || !h.txindex) return null;
+      return fetchFromIndexer({ indexer: LOCAL_IDX, scope, limit, address: filterAddr });
+    };
+
+    const passedLocal = indexer && /^(https?:\/\/)?(127\.0\.0\.1|localhost)[:/]/.test(indexer);
+    if (passedLocal) {
+      // 前端明确要用本地
+      fromIdx = await fetchFromIndexer({ indexer, scope, limit, address: filterAddr });
+    }
+    if (!fromIdx) {
+      // 兜底：优先本地索引器
+      fromIdx = await tryLocal();
+    }
+    if (!fromIdx) {
+      // 最后才用配置里的远程 indexer（大概率没有 /txlist，会返回 null）
+      fromIdx = await fetchFromIndexer({ indexer: (loadCfg() || {}).indexer, scope, limit, address: filterAddr });
+    }
+    if (fromIdx) {
+      console.log('[txlist] 索引器命中 ' + fromIdx.length + ' 条, kind=' +
+        [...new Set(fromIdx.map(x => x.kind))].join(','));
+      return { ok: true, data: { records: fromIdx, lastHeight: 0, total: fromIdx.length }, source: 'indexer' };
+    }
+    console.log('[txlist] 索引器未命中，回退本地缓存');
+    // ② 回退本地缓存
+    return { ok: true, data: ensureTxHistory().list({ address, contract, limit, scope }), source: 'local' };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+/** 增量扫描并返回最新列表。 */
+handle('txhistory:sync', async (_e, { node, address, contract, window, scope, dataScope }) => {
+  try {
+    /* pool 模式不按地址过滤（公共流水）；mine 模式只留自己的（2026-12-12）。 */
+    const syncAddr = (dataScope === 'pool') ? '' : address;
+    const r = await ensureTxHistory().sync({
+      node: node || NODE_DEFAULT, address: syncAddr, contract, window, scope,
+    });
+    if (!r.ok) return { ok: false, reason: r.reason };
+    const data = ensureTxHistory().list({ address: syncAddr, contract, limit: 200, scope });
+    return { ok: true, added: r.added, scanned: r.scanned, data };
   } catch (e) { return { ok: false, error: String(e) }; }
 });
 
@@ -1539,22 +1843,50 @@ handle('protocol:overview', async (_e, { node, contract, address }) => {
       } catch { return null; } finally { _sandboxRelease(); }
     };
     const c = address || contract;
+    /* ⚠ 未解锁时不查「按地址索引」的个人视图（2026-12-10）。
+       协议状态（池子/价格/LP总量/储备/流通量）是公开数据，照常查；
+       但 lp_share_of、loan_debt_of 这些按地址查的，没有地址就不该发请求：
+         · 传空 `:address` → 合约调用直接失败
+         · 传合约地址兜底 → 合约自己可能持有 LP，会被误当成"我的"
+         · 传别的真实地址 → 更糟，暴露他人数据
+       所以返回 null，前端显示「—」，语义最干净。 */
+    const hasAddr = !!(address && address.length >= 30);
+    const a = (fn, extra) => hasAddr
+      ? call(fn, `${address}:address`, c)
+      : Promise.resolve(null);
+    /* ⚠ 2026-12-10 新增 reserveHac / deficitHac。
+     *   用户反馈「合约金库 HAC 显示 0，但其实有一部分进了坏账储备」——
+     *   属实。charge_fee_amm 的 HAC 侧 20% 会先走 apply_reserve()：
+     *     ① 补赤字 def:hac:  ② 补储备 res:hac: 到 providers×3%
+     *     ③ 剩下的才进 tre:hac:（界面上那个「金库待结算 HAC」）
+     *   所以只显示 tre:hac 会让人以为钱凭空没了，必须把储备和赤字一并列出。
+     *   两个视图合约里都有：reserve_hac() / deficit_hac()。 */
     const [poolHac, poolDs, poolPrice, lpTotal, myLp, pendHac, pendDs,
-           stakedHac, stakedDs, treHac, treDs, debt, coll, health] = await Promise.all([
+           stakedHac, stakedDs, treHac, treDs, debt, coll, health,
+           reserveHac, deficitHac, hacdScoreTotal] = await Promise.all([
       call('amm_reserves', null, c), call('amm_reserve_ds', null, c),
       call('pool_price', null, c), call('lp_total', null, c),
-      call('lp_share_of', `${address}:address`, c),
-      call('lp_pending_hac', `${address}:address`, c),
-      call('lp_pending_ds', `${address}:address`, c),
+      a('lp_share_of'),
+      a('lp_pending_hac'),
+      a('lp_pending_ds'),
       call('total_staked', `0:u128`, c), call('total_staked', `1:u128`, c),
       call('treasury_pending', `0:u128`, c), call('treasury_pending', `1:u128`, c),
-      call('loan_debt_of', `${address}:address`, c),
-      call('loan_coll_of', `${address}:address`, c),
-      call('loan_status', `${address}:address`, c),
+      a('loan_debt_of'),
+      a('loan_coll_of'),
+      a('loan_status'),
+      call('reserve_hac', null, c),      // 坏账储备金（res:hac:）
+      call('deficit_hac', null, c),      // 赤字（def:hac:，正常应为 0）
+      /* hacds 流通三件套（2026-12-10）：
+       *   hacdScoreTotal = res:hacd_score，池内 HACD 总分数
+       *     —— mint 100% 不打折，所以它同时就是「已存入 HACD 换出的 hacds 总量」
+       *   流通量 = 总量 − amm:ds − lpr:ds − tre:ds
+       *     （池子里的、待发 LP 奖励的、已销毁的，都不在用户手上） */
+      call('hacd_score_total', null, c),
     ]);
     return { ok: true, data: {
       poolHac, poolDs, poolPrice, lpTotal, myLp, pendHac, pendDs,
       stakedHac, stakedDs, treHac, treDs, debt, coll, health,
+      reserveHac, deficitHac, hacdScoreTotal,
     } };
   } catch (e) { return { ok: false, error: String(e) }; }
 });
@@ -1691,6 +2023,16 @@ function createWindow() {
   // 禁止 webview 内嵌（本应用不需要）
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
 
+  /* 把渲染进程的 console 转发到主进程日志（2026-12-12）。
+     排障必需的：渲染进程的 console.log 只进 DevTools，不会出现在
+     启动日志文件里，前端问题以前只能靠猜或者让用户开 F12。
+     只转发 warn/error 和带 [tx] 前缀的信息，避免刷屏。 */
+  win.webContents.on('console-message', (_e, level, message) => {
+    if (level >= 2 || /\[tx\]|\[hacd\]/.test(message)) {
+      console.log('[renderer] ' + message);
+    }
+  });
+
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
@@ -1710,6 +2052,51 @@ app.whenReady().then(() => {
   setTimeout(() => {
     ensureUpdater().check().catch((e) => console.warn('[update] 检查失败:', e.message));
   }, 5000);
+
+  /* ③ 自动启动本地节点（2026-12-09）
+   *
+   * 延迟 3 秒：让窗口先渲染出来、让用户先看到「远程节点」的正常界面。
+   * 本地节点同步要几分钟到几十分钟，绝不能阻塞启动——用户打开钱包
+   * 就该能用，本地就绪之前一切查询走远程。
+   *
+   * 起不来的情况：localnode 内部已有失败处理，这里只兜底 catch，
+   * 结果通过 state 推给渲染进程，顶栏标黄提示（不弹窗）。 */
+  /* ④ 预热交易历史（2026-12-12）
+   *
+   * 用户实测：钱包启动后停在首页，没点交易页/HACD 页，
+   * 那两个页面的历史缓存就一直是空的 —— 进去时才开始扫，
+   * 2000 块要 50 秒，界面转很久。
+   *
+   * 这里在启动 15 秒后（等节点就绪）后台预扫一次 pool 数据，
+   * 用户点进页面时缓存已经有了，立即显示。
+   * 失败静默：预热是增强，不是依赖。 */
+  setTimeout(async () => {
+    try {
+      const cfg = loadCfg() || {};
+      const contract = cfg.contract || '';
+      if (!contract) return;
+      const th = ensureTxHistory();
+      const r = await th.sync({
+        node: NODE_DEFAULT, address: sessionAddr || '', contract,
+        scope: 'pool',
+      });
+      if (r && r.ok) console.log('[tx] 交易历史预热完成，新增 ' + r.added + ' 条');
+    } catch (e) {
+      console.warn('[tx] 预热失败（不影响使用）:', e && e.message);
+    }
+  }, 15000);
+
+  setTimeout(() => {
+    try {
+      const mgr = ensureLocalNode();
+      if (mgr.getState().enabled) { startAutoSwitch(); return; }
+      mgr.start({ contract: contractOfCfg(), keeper: null })
+        .then(() => startAutoSwitch())
+        .catch((e) => console.warn('[local] 自动启动失败:', e && e.message || e));
+    } catch (e) {
+      console.warn('[local] 自动启动异常:', e && e.message || e);
+    }
+  }, 3000);
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

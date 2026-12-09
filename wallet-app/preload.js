@@ -35,7 +35,14 @@ contextBridge.exposeInMainWorld('api', {
   // 资产 / 协议 / 管理员
   assetOverview: (req) => ipcRenderer.invoke('asset:overview', req),
   hacdDetails: (req) => ipcRenderer.invoke('hacd:details', req),
+  // 只取钻石基因（number + visual_gene），供前端算分数用（2026-12-10）
+  hacdGenes: (req) => ipcRenderer.invoke('hacd:genes', req),
   protocolOverview: (req) => ipcRenderer.invoke('protocol:overview', req),
+
+  // ---- 交易历史（2026-12-10）----
+  // txList 只读缓存（快），txSync 触发增量扫描（慢，首次几秒）
+  txList: (req) => ipcRenderer.invoke('txhistory:list', req),
+  txSync: (req) => ipcRenderer.invoke('txhistory:sync', req),
   // 清算模块（D51）
   liqSync: (req) => ipcRenderer.invoke('liq:sync', req),
   liqSnapshot: (req) => ipcRenderer.invoke('liq:snapshot', req),
@@ -64,6 +71,12 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, line) => cb(line);
     ipcRenderer.on('localnode:log', h);
     return () => ipcRenderer.removeListener('localnode:log', h);
+  },
+  // 本地节点就绪 / 失联时，主进程主动通知切换查询地址（2026-12-09）
+  onNodeSwitch: (cb) => {
+    const h = (_e, info) => cb(info);
+    ipcRenderer.on('node:switch', h);
+    return () => ipcRenderer.removeListener('node:switch', h);
   },
   nodeVersionInfo: () => ipcRenderer.invoke('localnode:nodeVersion'),
   checkNodeUpdate: () => ipcRenderer.invoke('localnode:checkUpdate'),

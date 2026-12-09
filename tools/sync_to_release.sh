@@ -102,9 +102,17 @@ WHITELIST=(
 
   # 服务端
   "hacds_exchange/indexer/hacds_indexer.py"
+  # ⚠ hacds_txindex.py 必须一起发布（2026-12-12 补）。
+  #   hacds_indexer.py 第 42 行 `from hacds_txindex import ...`，
+  #   缺了它发布树的索引器一启动就 ImportError。
+  "hacds_exchange/indexer/hacds_txindex.py"
+  # 一次性修复脚本：把历史上错分的 hac-recv/hacd-out 方向与对手方纠正过来
+  "hacds_exchange/indexer/repair_hac_kinds.py"
   "hacds_exchange/indexer/hacds_keeper.py"
   "hacds_exchange/indexer/hacds_build_server.py"
   "hacds_exchange/indexer/hacds_indexer.service"
+  "hacds_exchange/indexer/install-services.ps1"
+  "hacds_exchange/indexer/服务器部署存档.md"
   "hacds_exchange/indexer/部署说明-索引器.md"
   "hacds_exchange/indexer/部署说明-构建服务.md"
 

@@ -176,11 +176,18 @@ if (-not $SkipPython) {
   $dllDst = Join-Path $embed 'DLLs'
   if (Test-Path $dllSrc) {
     New-Item -ItemType Directory -Path $dllDst -Force | Out-Null
+    # _sqlite3.pyd + sqlite3.dll are REQUIRED (2026-12-12).
+    # hacds_txindex.py line 63 does `import sqlite3` -- a hard dependency.
+    # Without it the indexer dies on the user's machine with
+    #     ModuleNotFoundError: No module named '_sqlite3'
+    # Windows Python ships BOTH files under DLLs\; copying only the .pyd
+    # still fails with "DLL load failed".
     $needDlls = @(
       '_socket.pyd', '_ssl.pyd', '_hashlib.pyd', 'select.pyd',
       'unicodedata.pyd', '_ctypes.pyd', '_json.pyd', '_datetime.pyd',
       '_struct.pyd', '_bz2.pyd', '_lzma.pyd', '_decimal.pyd',
-      '_random.pyd', '_multibytecodec.pyd', '_elementtree.pyd'
+      '_random.pyd', '_multibytecodec.pyd', '_elementtree.pyd',
+      '_sqlite3.pyd', 'sqlite3.dll'
     )
     $dllCopied = 0
     foreach ($d in $needDlls) {
@@ -211,13 +218,27 @@ if (-not $SkipPython) {
 }
 
 # ---- 5. Service scripts ----
+#
+# hacds_txindex.py MUST be included (fixed 2026-12-12).
+# Originally only 3 files were copied, missing it -- but hacds_indexer.py
+# line 42 imports it:
+#     from hacds_txindex import TxIndex, TXINDEX_DB
+# So the packaged indexer crashed on startup with ImportError, and the
+# built-in indexer never actually ran on any user machine (it silently fell
+# back to local chain scanning).
 $svcSrc = Join-Path (Split-Path -Parent $HERE) 'hacds_exchange\indexer'
-foreach ($s in @('hacds_indexer.py', 'hacds_keeper.py', 'hacds_build_server.py')) {
+$svcFiles = @(
+  'hacds_indexer.py',
+  'hacds_txindex.py',       # hard dependency of the indexer -- omit and it crashes
+  'hacds_keeper.py',
+  'hacds_build_server.py'
+)
+foreach ($s in $svcFiles) {
   $p = Join-Path $svcSrc $s
   if (-not (Test-Path $p)) { throw "Service script not found: $p" }
   Copy-Item $p $svcDir -Force
 }
-Write-Host "  [OK] 3 service scripts" -ForegroundColor Green
+Write-Host "  [OK] $($svcFiles.Count) service scripts" -ForegroundColor Green
 
 # ---- 6. Hand off to electron-builder ----
 Write-Host "`n=== Invoking electron-builder ===" -ForegroundColor Cyan
@@ -248,8 +269,20 @@ console.log('[OK] eb-config.json written, extraResources =', b.extraResources.le
 console.log('[OK] artifactName =', b.win.artifactName);
 "@
 
-  npx electron-builder --win --x64 `
-    --config (Join-Path $HERE 'build\extra\eb-config.json')
+  # Reuse the local Electron distribution (2026-12-12).
+  # By default electron-builder re-downloads the electron zip from
+  # github.com, which fails with RequestError / internalConnectMultiple on
+  # restricted networks. node_modules\electron\dist already has it unpacked.
+  $electronDist = Join-Path $HERE 'node_modules\electron\dist'
+  $ebArgs = @('--win', '--x64',
+              '--config', (Join-Path $HERE 'build\extra\eb-config.json'))
+  if (Test-Path $electronDist) {
+    $ebArgs += @('-c.electronDist', $electronDist)
+    Write-Host "  [OK] reusing local electron: $electronDist" -ForegroundColor Green
+  } else {
+    Write-Host "  [WARN] node_modules\electron\dist missing, will download" -ForegroundColor Yellow
+  }
+  npx electron-builder @ebArgs
 } finally {
   Pop-Location
 }

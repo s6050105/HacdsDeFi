@@ -18,6 +18,10 @@
     <label><span data-i18n="net.contract">合约</span> <input id="contract" spellcheck="false"></label>
     <button id="saveNet" class="ghost" data-i18n="net.save">保存</button>
     <button id="pingNet" class="ghost" data-i18n="net.ping">检测</button>
+    <!-- 节点来源徽章（2026-12-10）
+         放在顶栏而不是 #unlockedView —— 未解锁时也要能看到本地节点状态，
+         否则用户不知道自动切换到底有没有生效。 -->
+    <span id="nodeBadge" class="node-badge is-remote" hidden></span>
     <span class="zoomctl" title="UI zoom">
       <button id="zoomOut" class="ghost" data-i18n-title="zoom.out" title="缩小">−</button>
       <span id="zoomVal" class="muted">100%</span>
@@ -125,22 +129,57 @@
 
       <div class="flex between center" style="margin-bottom:8px">
         <span class="muted" style="font-size:12px" data-i18n="hacd.poolHacdLabel"></span>
-        <button class="ghost" id="hacdLoadPool" data-i18n="hacd.loadPool"></button>
+        <div class="flex gap-2">
+          <button class="ghost" id="poolSelAll" data-i18n="hacd.selAll"></button>
+          <button class="ghost" id="poolSelNone" data-i18n="hacd.selNone"></button>
+          <button class="ghost" id="hacdLoadPool" data-i18n="hacd.loadPool"></button>
+        </div>
       </div>
 
+      <!-- 合约池筛选栏（2026-12-10）—— 与左侧「我的钻石」筛选独立 -->
+      <div class="hacd-filter" id="poolFilter"></div>
+
       <div class="hacd-grid" id="poolHacdGrid"></div>
+
+      <!-- 池内选择摘要 -->
+      <div class="pick-summary" style="margin-top:10px">
+        <span data-i18n="hacd.poolSelected"></span>
+        <b class="mono" id="poolSelCount">0</b>
+        <span data-i18n="hacd.diamonds2"></span>
+      </div>
 
       <div style="margin-top:12px">
         <label class="field-label" style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px" data-i18n="hacd.redeemName"></label>
         <input id="redeemName" placeholder="AAAAAA" maxlength="6" style="width:100%;text-transform:uppercase">
       </div>
 
+      <!-- 赎回成本实时预览（2026-12-10）
+           数据来自合约 quote_redeem，不是前端估算 —— 保证与实际扣除一致 -->
+      <div id="redeemCost"></div>
+
       <button class="ghost" id="hacdBatchOut" style="width:100%;margin-top:10px"></button>
       <p class="hint" style="margin-top:6px;font-size:11.5px" data-i18n="hacd.redeemHint2"></p>
     </div>
 
   </div>
+
+  <!-- 合约池存取记录（2026-12-10）—— 跨两列放在底部 -->
+  <div class="card" style="width:100%;margin-top:12px">
+    <div class="card-hd" data-i18n="tx.hacdTitle"></div>
+    <div class="tx-list" id="hacdTxList"><div class="muted" data-i18n="tx.scanning"></div></div>
+  </div>
 </section>
+
+<!-- 交易详情弹窗（2026-12-10）-->
+<div class="modal" id="txModal" hidden>
+  <div class="modal-box" style="max-width:520px">
+    <div class="pv-head">
+      <b data-i18n="tx.detail"></b>
+      <button class="ghost" id="txModalClose">✕</button>
+    </div>
+    <div id="txModalBody"></div>
+  </div>
+</div>
 
 <!-- 钻石详情弹窗 -->
 <div class="modal" id="hacdModal" hidden>

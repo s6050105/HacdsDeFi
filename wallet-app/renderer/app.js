@@ -24,19 +24,29 @@ const S = {
   cfg: { node: 'https://api.hacds.com',
          indexer: 'https://indexer.hacds.com',
          contract: 'bw2sRCNPw3DsvAyS9o8CeMbJJhQ9NJ37h' },
+  // ---- 节点来源（2026-12-09）----
+  // 主进程会自动跑本地全节点，就绪后推 'node:switch' 让我们切过去。
+  // nodeSource 只用于 UI 显示与调试；真正的地址在 cfg.node / cfg.indexer。
+  nodeSource: 'remote',        // 'remote' | 'local'
+  nodeInfo: null,              // { localHeight, remoteHeight, gap }
+  remoteCfg: null,             // 切到本地前的原始配置，用于切回
+  nodeCustom: false,           // 用户自己填了节点地址 → 不再自动切换
   keyPath: null,
   addr: null,
   unlocked: false,
   // ⚠ #4000 无管理员概念：isAdmin 已删除
   pending: null,       // 最近一次构建结果
-  tab: 'swap',         // 默认页签（原 'trade' 已不存在）
+  tab: 'home',         // 默认页签：首页（2026-12-10）
   toolsGroup: 'query', // 工具页当前分组：query / ops / rent / advanced
   overview: null,      // 资产总览数据缓存
   hacdList: null,      // HACD 详情缓存（null = 未加载过，刷新时跳过）
   poolHacdList: null,  // 合约地址内的 HACD 缓存（null = 未加载过）
   poolHacdCount: 0,    // 合约地址内的 HACD 数量（未加载详情前用于按钮计数）
   hacdSel: null,       // 当前“查看详情”的钻石名
-  hacdChecked: [],     // 批量勾选的钻石名（Ctrl/Shift）
+  hacdChecked: [],     // 批量勾选的钻石名（Ctrl/Shift）—— 左侧「我的钻石」，用于存入
+  // 合约池的勾选独立（2026-12-10）：右边是赎回、左边是存入，
+  // 共用一个集合会导致「勾了准备赎回，结果被左边的存入按钮当成要存」。
+  poolChecked: [],     // 合约池勾选的钻石名，用于批量赎回
   hacdAnchor: null,    // Shift 连选的锚点
   combo: [],           // “加入组合”暂存的动作规格
   // ---- 金库分红（2026-11-18）----
@@ -99,6 +109,28 @@ const hacOf = (zhuVal) => {
   const v = Number(zhuVal) / ATOMS_PER_UNIT;
   return (Number.isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: 8 }) : '—') + ' HAC';
 };
+
+/**
+ * zhu → HAC 文本，用 BigInt 精确换算（2026-12-10）。
+ *
+ * 为什么不用 hacOf：储备金/赤字可能到 1e10+ zhu，Number 只有 53 位有效位，
+ * 大数会丢精度甚至显示成科学计数法。这里整数除法保留 8 位小数。
+ */
+const zhuToHacText = (zhuVal) => {
+  if (zhuVal == null || zhuVal === '') return '—';
+  try {
+    const z = BigInt(String(zhuVal));
+    const neg = z < 0n;
+    const a = neg ? -z : z;
+    const SCALE = 100000000n;                    // 1 HAC = 1e8 zhu
+    const int = a / SCALE;
+    const frac = (a % SCALE).toString().padStart(8, '0').replace(/0+$/, '');
+    const txt = int.toLocaleString('en-US') + (frac ? '.' + frac : '');
+    return (neg ? '-' : '') + txt + ' HAC';
+  } catch (e) {
+    return '—';
+  }
+};
 // HAC 输入框（人类单位）：填了数字就当 HAC，转成 zhu 上链。
 //: 单笔存入的硬上限：合约 PayableHACD 走 rv64im 内核 score_sum，一次最多 200 颗。
 //: 这个数字必须和 HacdsDeFi3000.fitsh 的 MAX_DEPOSIT_COUNT 保持一致。
@@ -151,12 +183,147 @@ async function initCfg() {
   $('#node').value = S.cfg.node;
   $('#contract').value = S.cfg.contract;
   const ie = $('#indexer'); if (ie) ie.value = S.cfg.indexer || '';
+  // 用户以前存过自定义节点 → 记住，别再自动切到本地
+  markCustomNodeIfAny();
+  // 不是自定义的话，记下这个远程地址，切本地时用它回切
+  if (!S.nodeCustom) {
+    S.remoteCfg = { node: S.cfg.node, indexer: S.cfg.indexer };
+  }
 }
 function readCfgFromUI() {
   S.cfg.node = $('#node').value.trim();
   S.cfg.contract = $('#contract').value.trim();
   const ie = $('#indexer');
   if (ie) S.cfg.indexer = ie.value.trim();
+  // 用户填了非默认、非本地的地址 → 视为自定义，自动切换不再覆盖它
+  markCustomNodeIfAny();
+}
+
+/**
+ * 判断当前输入框里的地址是否算「用户自定义」。
+ *
+ * 默认远程地址和本地地址都不算——前者是初始值，后者是我们自己填的。
+ * 其余一律算自定义，此后停止自动切换，把控制权交回用户。
+ */
+function markCustomNodeIfAny() {
+  const n = (S.cfg.node || '').replace(/\/+$/, '');
+  const isLocal = n === LOCAL_NODE_URL;
+  const isDefaultRemote = n === DEFAULT_REMOTE_NODE;
+  S.nodeCustom = !isLocal && !isDefaultRemote;
+}
+
+// ===================== 节点来源切换（2026-12-09）=====================
+//
+// 主进程启动时会自动拉起本地全节点。未追平前一切查询走远程，
+// 追平后推 'node:switch' 让我们切到本地。用户配的策略：
+//   · 落后 ≤ 3 块才算追平
+//   · 写操作照常走当前节点（不因本地没就绪就拦住）
+//   · 本地起不来只标黄，不弹窗
+//
+// ⚠ 切节点必须清缓存：S.overview / vaultData 等都是**上一个节点**的快照，
+//   混用会让用户看到两个节点的数据拼在一起。
+
+const LOCAL_NODE_URL = 'http://127.0.0.1:8082';
+const LOCAL_INDEXER_URL = 'http://127.0.0.1:8124';
+const DEFAULT_REMOTE_NODE = 'https://api.hacds.com';
+
+/** 清掉所有与节点来源相关的缓存，切节点前后必须调用。 */
+function dropNodeCaches() {
+  S.overview = null;
+  S.hacdList = null;
+  S.poolHacdList = null;
+  S.poolHacdCount = 0;
+  S.vaultData = null;
+  S.vaultAt = 0;
+  S.hacdSel = null;
+}
+
+/**
+ * 切到指定节点来源。
+ * @param {'local'|'remote'} target
+ * @param {object} info 主进程给的 { localHeight, remoteHeight, gap }
+ */
+function switchNodeSource(target, info) {
+  if (target === S.nodeSource) return;
+  dropNodeCaches();
+
+  if (target === 'local') {
+    // 记住原配置，切回时原样恢复（用户可能自己填过自定义节点）
+    if (!S.remoteCfg) {
+      S.remoteCfg = { node: S.cfg.node, indexer: S.cfg.indexer };
+    }
+    S.cfg.node = LOCAL_NODE_URL;
+    S.cfg.indexer = LOCAL_INDEXER_URL;
+  } else {
+    if (S.remoteCfg) {
+      S.cfg.node = S.remoteCfg.node;
+      S.cfg.indexer = S.remoteCfg.indexer;
+    }
+  }
+
+  S.nodeSource = target;
+  S.nodeInfo = info || null;
+
+  // 顶栏输入框同步显示（用户能直接看到当前用的是哪个）
+  const ne = $('#node'); if (ne) ne.value = S.cfg.node;
+  const ie = $('#indexer'); if (ie) ie.value = S.cfg.indexer;
+
+  renderNodeBadge();
+  log(target === 'local'
+    ? t('node.switchedLocal', { h: (info && info.localHeight) || '?' })
+    : t('node.switchedRemote'), target === 'local' ? 'ok' : '');
+
+  // 切完立刻重拉一次数据，否则界面上还是旧节点的数字
+  if (S.addr) refreshOverview();
+}
+
+/** 顶栏的节点来源徽章。 */
+function renderNodeBadge() {
+  const el = $('#nodeBadge');
+  if (!el) return;
+  const isLocal = S.nodeSource === 'local';
+  const info = S.nodeInfo || {};
+  el.hidden = false;
+  el.className = 'node-badge ' + (isLocal ? 'is-local' : 'is-remote');
+  if (isLocal) {
+    el.textContent = t('node.badgeLocal', { h: info.localHeight != null ? info.localHeight : '—' });
+    el.title = t('node.tipLocal');
+  } else {
+    // 远程有两种情况：本地在同步中 / 本地不可用
+    const gap = info.gap;
+    if (gap != null) {
+      el.textContent = t('node.badgeRemoteSyncing', { g: gap });
+      el.title = t('node.tipRemoteSyncing');
+    } else {
+      el.textContent = t('node.badgeRemote');
+      el.title = t('node.tipRemote');
+    }
+  }
+}
+
+/** 监听主进程的切换通知 + 本地节点状态（用于徽章上的进度）。 */
+function initNodeSwitch() {
+  if (!window.api || !window.api.onNodeSwitch) return;
+  window.api.onNodeSwitch((info) => {
+    if (!info) return;
+    // 用户手动改过节点地址 → 尊重他的选择，不再自动切换到本地。
+    // 判定依据：当前地址既不是远程默认，也不是本地地址。
+    if (S.nodeCustom) return;
+    switchNodeSource(info.target, info);
+  });
+  // 本地节点状态推送：只更新徽章上的落后块数，不切源
+  if (window.api.onLocalNodeState) {
+    window.api.onLocalNodeState((st) => {
+      if (!st) return;
+      S.nodeInfo = {
+        localHeight: st.height,
+        remoteHeight: st.remoteHeight,
+        gap: st.gap,
+      };
+      renderNodeBadge();
+    });
+  }
+  renderNodeBadge();
 }
 
 // ===================== 图标小工具 =====================
@@ -169,14 +336,34 @@ function assetIcon(kind) {
 
 // ===================== 资产总览 + 协议状态 =====================
 async function refreshOverview() {
-  if (!S.addr) return;
+  /* ⚠ 未解锁也要拉协议状态（2026-12-10）。
+     池子 HAC / hacds、池价、LP 总量、储备金、hacds 流通量都是公开数据，
+     不带个人色彩。原来 `if (!S.addr) return` 让新用户一进来什么都看不到。
+     资产总览仍需地址，没解锁就跳过。 */
   readCfgFromUI();
-  const [a, p] = await Promise.all([
-    window.api.assetOverview({ node: S.cfg.node, contract: S.cfg.contract, address: S.addr }),
-    window.api.protocolOverview({ node: S.cfg.node, contract: S.cfg.contract, address: S.addr }),
-  ]);
-  if (a.ok) { S.overview = a.data; renderAssets(a.data); }
-  else { logErr(t('r.assetsFail'), a); }
+  const addrOrEmpty = S.addr || '';
+
+  const p = await window.api.protocolOverview({
+    node: S.cfg.node, contract: S.cfg.contract, address: addrOrEmpty,
+  });
+  if (p.ok) {
+    renderProtocol(p.data);
+    renderLoanStatus(p.data);
+    // 加流动性卡若正开着，同步刷新池比例与配平建议
+    const lc = document.querySelector('[data-op-card="addLiq"]');
+    if (lc) liquidityUpdate(OPS.find(o => o.id === 'addLiq'), lc);
+  } else {
+    logErr(t('r.protoFail'), p);
+  }
+
+  // 资产总览需要钱包地址
+  if (S.addr) {
+    const a = await window.api.assetOverview({
+      node: S.cfg.node, contract: S.cfg.contract, address: S.addr,
+    });
+    if (a.ok) { S.overview = a.data; renderAssets(a.data); }
+    else { logErr(t('r.assetsFail'), a); }
+  }
   if (p.ok) {
     renderProtocol(p.data); renderLoanStatus(p.data);
     // 加流动性卡若正开着，同步刷新池比例与配平建议
@@ -300,16 +487,61 @@ function renderProtocol(p) {
   // #4000：奖励分配已改（AMM 费 LP80/金库20，赎回费 LP80/金库20，利息给 HAC 存款人）。
   //       不再展示"质押/持仓奖励"（rpu 通道仅用于借贷利息，且无独立展示意义）。
   // HAC 侧（zhu）与份额、价格、健康度不受影响。
+  /* ⚠ 2026-12-10：hacds 流通三件套单独列在最前面。
+   *
+   * 用户要求把这三个量讲清楚，因为「池里有 2155 亿 hacds」容易让人误以为
+   * 那就是全部流通量。实际情况：
+   *
+   *   hacdScoreTotal  = res:hacd_score（池内 HACD 总分数）
+   *                     mint 100% 不打折（MINT_HAIRCUT_BPS=10000），
+   *                     所以它同时就是「已存入 HACD 换出的 hacds 总量」。
+   *                     赎回会减少这个分数 → 这个数天然已扣掉赎回的部分。
+   *
+   *   treDs           = 已回收销毁（手续费 20%，永久退出流通）
+   *   ammDs + lprDs   = 在池子里 / 待发给 LP 的，不在用户手上
+   *
+   *   流通量 = 总量 − 池 − 待发LP − 已销毁
+   *
+   * 三个数用 BigInt 做减法，避免 Number 在大数上丢精度。 */
+  const HB = (v) => { try { return BigInt(String(v == null ? 0 : v)); } catch (e) { return 0n; } };
+  const totalDs  = HB(p.hacdScoreTotal);
+  const burnedDs = HB(p.treDs);
+  const poolDs   = HB(p.poolDs);
+  const lpPendDs = HB(p.pendDs);
+  const circDs   = totalDs - poolDs - lpPendDs - burnedDs;
+  const fmtDsRaw = (b) => b < 0n ? '—' : b.toLocaleString('en-US');
+
+  const circRow = `
+    <div class="proto-row proto-row-hl">
+      <span class="k">${esc(t('p.circulatingDs'))}
+        <span class="k-sub">${esc(t('p.circulatingDsNote'))}</span>
+      </span>
+      <span class="v mono hl-green">${fmtDsRaw(circDs)} hacds</span>
+    </div>
+    <div class="proto-row proto-row-hl">
+      <span class="k">${esc(t('p.mintedDs'))}</span>
+      <span class="v mono">${fmtDsRaw(totalDs)} hacds</span>
+    </div>
+    <div class="proto-row proto-row-hl">
+      <span class="k">${esc(t('p.burnedDs'))}</span>
+      <span class="v mono hl-burn">${fmtDsRaw(burnedDs)} hacds</span>
+    </div>`;
+
   const rows = [
     [t('p.poolHac'), hacOf(p.poolHac)], [t('p.poolDs'), rawHacds(p.poolDs, true)],
     [t('p.price'), poolPriceText(p)],
     [t('p.lpTotal'), share(p.lpTotal)], [t('p.myLp'), share(p.myLp)],
     [t('p.pendHac'), hacOf(p.pendHac)], [t('p.pendDs'), rawHacds(p.pendDs, true)],
-    [t('p.treHac'), hacOf(p.treHac)], [t('p.treDs'), rawHacds(p.treDs, true)],
+    [t('p.treHac'), hacOf(p.treHac)],
+    /* ⚠ 2026-12-10：把 HAC 的 20% 去向拆开显示。
+     *   原来只显示 tre:hac，用户看到 0 会以为钱没了 —— 其实先补了储备。
+     *   储备值是 zhu 级大数，用 BigInt 换算避免 Number 丢精度。 */
+    [t('p.reserveHac'), zhuToHacText(p.reserveHac)],
+    [t('p.deficitHac'), zhuToHacText(p.deficitHac)],
     [t('p.debt'), hacOf(p.debt)], [t('p.coll'), rawHacds(p.coll, true)],
     [t('p.health'), p.health == null ? '—' : (p.health === 999 ? t('p.noLoan') : (Number(p.health) / 100).toFixed(2))],
   ];
-  $('#protoGrid').innerHTML = rows.map(([k, v]) =>
+  $('#protoGrid').innerHTML = circRow + rows.map(([k, v]) =>
     `<div class="proto-row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
   // 社会化因子：只在异常时提示（见 UI重组方案-实施记录 §7）
   checkSocialFactor();
@@ -518,16 +750,25 @@ const OPS = [
     descKey:'op.trH2A.d',
     fields:[{name:'to',labelKey:'f.toAddr',type:'address'},{name:'hac',labelKey:'f.hacAmt',type:'text',default:'1:248'}],
     build:(v,[main])=>({mode:'transfer', args:[main,'0','hac-to',v.to,v.hac]}) },
-  // 【金库清扫】合约 → 金库（触发合约 PermitHAC/PermitAsset，扣 tre:）。
-  // ⚠ 必用 from-to 形态（from=合约）；写成 hac-to/asset-to 是"用户转"，不会清扫。
+  /* 【金库清扫】合约 → 金库（触发合约 PermitHAC，扣 tre:hac:）
+   * ⚠ 必用 from-to 形态（from=合约）；写成 hac-to 是"用户转"，不会清扫。
+   *
+   * ⚠⚠ 2026-12-10：**hacds 侧的清扫（sweepDs）已删除，不要再加回来。**
+   *   原因：合约 A 的 PermitAsset 在 cp==TREASURY 时扣 tre:ds 放行，
+   *   但 TREASURY 指向的是金库分红合约 B，而 B 的 PayableAsset
+   *   只接受 serial 4001（它自己的股权），对 hacds(4000) 直接 return 1。
+   *   两边一个放一个拒 → 交易必然回滚，这个按钮**永远不可能成功**。
+   *
+   *   更根本的是：tre:ds 不是待分红资金，是合约 A 的坏账缓冲
+   *   （源码注释：「20% 进金库 tre:ds（缓冲 A-3 坏账）」），
+   *   并且是 coverage_ds() 覆盖率分子的组成部分，本就该留在 A 里。
+   *
+   *   HAC 侧则是对得上的：A 的 PermitHAC 扣 tre:hac: → B 的 PayableHAC
+   *   接住并更新股东分红 rpu，这条路是真能分给股东的。 */
   { id:'sweepHac', tab:'tools', kind:'transfer', titleKey:'op.sweepHac.t',
     descKey:'op.sweepHac.d',
     fields:[{name:'amount',labelKey:'f.hacAmt',type:'text',default:'1:248'}],
     build:(v,[main])=>({mode:'transfer', args:[main,'0','hac-from-to',S.cfg.contract,'1FbwjELGMmaomNQq3ZZ6hdgQ17GRGwzAzK',v.amount]}) },
-  { id:'sweepDs', tab:'tools', kind:'transfer', titleKey:'op.sweepDs.t',
-    descKey:'op.sweepDs.d',
-    fields:[{name:'atoms',labelKey:'f.atomsNum',type:'u128',default:'100000000'}],
-    build:(v,[main])=>({mode:'transfer', args:[main,'0','asset-from-to',S.cfg.contract,'1FbwjELGMmaomNQq3ZZ6hdgQ17GRGwzAzK',HACDS_SERIAL,v.atoms]}) },
   { id:'trA2C', tab:'fund', kind:'transfer', titleKey:'op.trA2C.t',
     descKey:'op.trA2C.d',
     fields:[{name:'atoms',labelKey:'f.atomsNum',type:'u128',default:'100000000'}],
@@ -592,20 +833,48 @@ const QUERIES = [
 const VAULT_ADDR   = 'duEkx1E3owCP2VhTq6LzvLUGeMJpjZXm4';
 const SHARE_SERIAL = 4001;
 
+/* 页签结构（2026-12-10 重组）
+ *
+ * 从 8 个收敛到 7 个，核心变化：
+ *   · 新增「首页」—— 资产总览/协议状态/借贷状态只在首页显示，
+ *     其它页面不再被这三张卡挤占（用户反馈：做兑换时上面还挂着借贷状态）
+ *   · 「兑换」和「流动性」合并进「交易」，用分段控件切换 ——
+ *     它们本来就是同一件事的两面
+ *   · 「金库分红」并入「资金」
+ *   · 「工具」改名「更多」，转账保持独立（高频操作，用户要求保留）
+ */
 const TABS = [
-  { id:'swap',  labelKey:'tab.swap' },
-  { id:'lp',    labelKey:'tab.lp' },
-  { id:'loan',  labelKey:'tab.loan' },
-  { id:'hacd',  labelKey:'tab.hacd' },
+  { id:'home',  labelKey:'tab.home' },
+  { id:'trade', labelKey:'tab.trade' },   // 兑换 / 流动性 分段切换
   { id:'xfer',  labelKey:'tab.xfer' },
-  { id:'fund',  labelKey:'tab.fund' },
-  // 金库分红：**动态显示**，见 vaultVisible()。
-  // ⚠ 2026-11-18：股权 OTC 原子交易**并入本页**，不再单独占一个页签。
-  //   理由：两者是同一件事的两面 —— 一个管"持有份额怎么分红"，
-  //   一个管"份额怎么转让"。放在一起，用户不用来回切换页签。
-  { id:'vault', labelKey:'tab.vault', cls:'vault' },
-  { id:'tools', labelKey:'tab.tools' },
+  { id:'hacd',  labelKey:'tab.hacd' },
+  { id:'loan',  labelKey:'tab.loan' },
+  { id:'fund',  labelKey:'tab.fund' },    // 余额明细 + 金库分红
+  // 金库分红原先单独占一个页签，现并入 fund；vault 仅保留为 fund 内的子视图标识
+  { id:'vault', labelKey:'tab.vault', cls:'vault', hidden:true },
+  { id:'tools', labelKey:'tab.tools' },   // 改名「更多」
 ];
+
+/**
+ * 首页显示「总览三卡」；其它页签不显示，把空间让给当前功能。
+ *
+ * ⚠ 2026-12-10：拆成两张卡的可见性判断。
+ *   · 协议状态（池子、价格、LP、储备…）是**公开链上数据**，
+ *     未解锁钱包也应该能看到 —— 新用户一进来先了解协议状态才合理。
+ *   · 资产总览和借贷状态带个人数据（我的 LP、我的债务），需要解锁。
+ *   原来用一个 `S.unlocked` 一刀切，导致未解锁时整块隐藏。
+ */
+function overviewVisible() {
+  return S.tab === 'home';
+}
+/** 协议状态卡：只要在首页就显示，不需要解锁。 */
+function protoCardVisible() {
+  return S.tab === 'home';
+}
+/** 资产/借贷卡：首页 + 已解锁。 */
+function personalCardsVisible() {
+  return S.tab === 'home' && !!S.unlocked;
+}
 
 /**
  * 页签是否对当前账户可见。
@@ -623,16 +892,16 @@ function renderTabs() {
   const nav = $('#tabs');
   nav.innerHTML = '';
   TABS.forEach(tab => {
-    // 动态可见性：金库页签只在持有/质押 3001 时出现
-    if (tab.id === 'vault' && !vaultVisible()) return;
+    // 标记为 hidden 的页签不出现在导航里（vault 已并入 fund，仅作子视图标识）
+    if (tab.hidden) return;
 
     const b = document.createElement('button');
     b.textContent = t(tab.labelKey);   // 注意：循环变量不能叫 t，会遮蔽取词函数
     const cls = [];
     if (S.tab === tab.id) cls.push('on');
     if (tab.cls) cls.push(tab.cls);           // 金色高亮：class="vault"
-    // 有未领取分红时加金色小圆点
-    if (tab.id === 'vault' && S.vaultDue > 0) cls.push('has-reward');
+    // 有未领取分红时，「资金」页签加金色小圆点（金库已并入此页）
+    if (tab.id === 'fund' && S.vaultDue > 0) cls.push('has-reward');
     b.className = cls.join(' ');
     b.onclick = () => {
       const prev = S.tab;
@@ -640,10 +909,43 @@ function renderTabs() {
       // 切回 HACD 页签时，若之前加载过列表就静默重拉一次，
       // 避免"离开后再回来看到的还是旧数据"（合约池可能已被他人变动）。
       if (tab.id === 'hacd' && prev !== 'hacd' && S.addr) refreshHacdLists(true);
-      if (tab.id === 'vault' && prev !== 'vault' && S.addr) refreshVault();
+      /* 金库已并入「资金」页（2026-12-10）。
+         vaultVisible() 依赖 S.vaultHold/S.vaultStaked，这两个值要 refreshVault
+         填过才知道；首次进页面时它们是 0，金库块会不渲染。
+         所以先刷新、再按新数据重渲染一次。 */
+      if (tab.id === 'fund' && S.addr) {
+        refreshVault(true).then(() => {
+          if (S.tab === 'fund') renderPanels();
+        }).catch(() => {});
+      }
     };
     nav.appendChild(b);
   });
+  // 总览三卡只在首页显示
+  const ov = $('#overview');
+  if (ov) ov.hidden = !overviewVisible();
+  // 卡片内部分别控制：协议状态公开，资产/借贷需解锁
+  applyOverviewCards();
+}
+
+/**
+ * 控制首页三张卡各自的显隐（2026-12-10）。
+ *
+ *   #ovProto  协议状态 —— 池子/价格/LP/储备，公开链上数据，**不需要解锁**
+ *   #ovAssets 资产总览 —— 我的 HAC/HACD/hacds，需要解锁
+ *   #ovLoan   借贷状态 —— 我的债务/抵押，需要解锁
+ */
+function applyOverviewCards() {
+  const proto = $('#ovProto');
+  if (proto) proto.hidden = !protoCardVisible();
+
+  const assets = $('#ovAssets');
+  if (assets) assets.hidden = !personalCardsVisible();
+
+  // ovLoan 本来就有自己的业务显隐逻辑（有债务才显示），
+  // 未解锁时必须强制隐藏，否则会露出上一轮的数据。
+  const loan = $('#ovLoan');
+  if (loan && !S.unlocked) loan.hidden = true;
 }
 
 /** 跳到指定页签（供页面内的「去资金页」「去 HACD 页」等链接使用） */
@@ -761,7 +1063,7 @@ function goTab(id) {
   S.tab = id; renderTabs(); renderPanels();
 }
 // 页签守卫：当前页签若不在 TABS 里（如旧配置残留 admin/trade），退回首页
-function guardTab() { if (!TABS.some(x => x.id === S.tab)) S.tab = 'swap'; }
+function guardTab() { if (!TABS.some(x => x.id === S.tab)) S.tab = 'home'; }
 
 function fieldEl(f, val) {
   const wrap = document.createElement('div');
@@ -791,6 +1093,12 @@ function renderPanels() {
   document.body.dataset.tab = S.tab;
   $('#hacdPanel').hidden = (S.tab !== 'hacd');
   host.hidden = (S.tab === 'hacd');
+  // 总览三卡跟着页签走（2026-12-10）：只有首页显示
+  $('#overview').hidden = !overviewVisible();
+  applyOverviewCards();
+
+  if (S.tab === 'home') { renderHomePage(host); return; }
+  if (S.tab === 'trade') { renderTradePage(host); return; }
 
   if (S.tab === 'hacd')  {
     renderHacdPanel();
@@ -808,17 +1116,689 @@ function renderPanels() {
   }
   if (S.tab === 'tools') return renderToolsPanel(host);
   if (S.tab === 'fund')  return renderFundPanel(host);
-  if (S.tab === 'vault') return renderVaultPage(host);
+  // vault 已并入 fund（2026-12-10），但保留该分支以兼容旧链接直接跳转
+  if (S.tab === 'vault') return renderFundPanel(host);
 
-  // 兑换 / 流动性 / 借贷三页用网页端的左右分栏布局
-  if (S.tab === 'swap') { renderSwapPage(host); return; }
-  if (S.tab === 'lp')   { renderLpPage(host);   return; }
+  // 借贷 / 转账用网页端的左右分栏布局
+  // （兑换/流动性已合入 trade 页，见 renderTradePage）
   if (S.tab === 'loan') { renderLoanPage(host); return; }
   if (S.tab === 'xfer') { renderXferPage(host); return; }
 
   const ops = OPS.filter(o => o.tab === S.tab);
   ops.forEach(op => host.appendChild(opCard(op)));
   applyOpPrefill();
+}
+
+/* ============================================================================
+   首页（2026-12-10）
+   ----------------------------------------------------------------------------
+   资产总览 / 协议状态 / 借贷状态 三张卡现在只在这里显示，其余页签腾出空间。
+   下方接「最近活动」和快捷入口，让用户一打开就知道：我有多少钱、刚做了什么、
+   下一步能干什么。
+   ============================================================================ */
+function renderHomePage(host) {
+  // ① 快捷入口
+  const quick = document.createElement('div');
+  quick.className = 'home-quick';
+  const acts = [
+    { key: 'home.qSwap',    tab: 'trade', icon: '⇄' },
+    { key: 'home.qRedeem',  tab: 'hacd',  icon: '◆' },
+    { key: 'home.qTransfer',tab: 'xfer',  icon: '→' },
+    { key: 'home.qLoan',    tab: 'loan',  icon: '¥' },
+  ];
+  quick.innerHTML = acts.map(a =>
+    `<button class="home-q" data-go="${a.tab}">
+       <span class="home-q-icon">${a.icon}</span>
+       <span>${t(a.key)}</span>
+     </button>`).join('');
+  quick.querySelectorAll('[data-go]').forEach(b => {
+    b.onclick = () => { S.tab = b.dataset.go; renderTabs(); renderPanels(); };
+  });
+  host.appendChild(quick);
+
+  // ② 最近活动
+  const act = document.createElement('div');
+  act.className = 'card home-activity';
+  act.innerHTML = `<div class="card-hd">${t('home.recent')}</div>
+                   <div id="homeRecent" class="tx-list"><div class="muted">${t('home.recentEmpty')}</div></div>`;
+  host.appendChild(act);
+  // 首页只看自己的交易
+  renderTxList(act.querySelector('#homeRecent'), { limit: 200, scope: 'all', data: 'mine', pageKey: 'home' });
+}
+
+/* ============================================================================
+   交易历史（2026-12-10）
+   ----------------------------------------------------------------------------
+   数据来自主进程的增量扫描（见 txhistory.js）。这里只负责画。
+   scope 决定显示哪些：
+     'all'  首页概览
+     'swap' 交易页（兑换/流动性）
+     'hacd' HACD 页（存入/赎回）
+   ============================================================================ */
+
+/** 分类 -> 文案键 + 图标 + 金额方向色 */
+const TX_META = {
+  'hac-in':       { key: 'tx.hacIn',      icon: '↓', cls: 'in'  },
+  'hac-out':      { key: 'tx.hacOut',     icon: '↑', cls: 'out' },
+  'hac-recv':     { key: 'tx.hacRecv',    icon: '↓', cls: 'in'  },
+  'transfer-out': { key: 'tx.transferOut',icon: '→', cls: 'out' },
+  'swap':         { key: 'tx.swap',       icon: '⇄', cls: 'swap'},
+  'swap-buy':     { key: 'tx.swapBuy',    icon: '⇄', cls: 'swap'},
+  'swap-sell':    { key: 'tx.swapSell',   icon: '⇄', cls: 'swap'},
+  'lp-add':       { key: 'tx.lpAdd',      icon: '＋',cls: 'out' },
+  'lp-remove':    { key: 'tx.lpRemove',   icon: '－',cls: 'in'  },
+  'lp-claim':     { key: 'tx.lpClaim',    icon: '★', cls: 'in'  },
+  'hacd-in':      { key: 'tx.hacdIn',     icon: '◆', cls: 'out' },
+  'hacd-out':     { key: 'tx.hacdOut',    icon: '◆', cls: 'in'  },
+  'hacd-recv':    { key: 'tx.hacdRecv',   icon: '◆', cls: 'in'  },
+  'hacd-send':    { key: 'tx.hacdSend',   icon: '◆', cls: 'out' },
+  'asset-in':     { key: 'tx.assetOut',   icon: '→', cls: 'out' },
+  'asset-out':    { key: 'tx.assetIn',    icon: '←', cls: 'in'  },
+  'stake':        { key: 'tx.stake',      icon: '🔒', cls: 'out' },
+  'unstake':      { key: 'tx.unstake',    icon: '🔓', cls: 'in'  },
+  'claim':        { key: 'tx.claim',      icon: '💰', cls: 'in' },
+  'loan':         { key: 'tx.loan',       icon: '¥', cls: 'in'  },
+  'repay':        { key: 'tx.repay',      icon: '¥', cls: 'out' },
+  'contract-call':{ key: 'tx.contractCall', icon: '⚙', cls: 'swap'},
+  /* 续租 / 充值键（2026-12-12）。
+     这类是 keeper 或协议自身的运维操作，不是用户的资金动作。
+     没有这条映射时它们落入 'other' → 显示「合约交互 23,300」，
+     参数被当成钻石名，用户完全看不懂。 */
+  'rent':         { key: 'tx.rent',       icon: '⟳', cls: ''    },
+  'rent-other':   { key: 'tx.rentOther',  icon: '⟳', cls: ''    },
+  'other':        { key: 'tx.other',      icon: '·', cls: ''    },
+};
+
+/** scope 允许的分类 */
+/* 运维类分类：keeper 或协议自身发起的动作（续租、代付续租）。
+   不是用户的资金动作，首页「最近活动」不该混进这些 ——
+   实测 rent 有 4000+ 条，会把真实的存取/兑换记录全淹掉。 */
+const OPS_KINDS = ['rent', 'rent-other'];
+
+const SCOPE_KINDS = {
+  /* 全部 = 用户自己的资金动作，排除运维类 */
+  all: null,   // 过滤逻辑见 paint()，用 OPS_KINDS 排除
+  /* 交易页：兑换 + 流动性 + 其它合约调用。
+   * ⚠ 不列 'rent'（键续租）：那是协议运维操作，实测 3000 块里有 193 条，
+   *   混进来会把真实的兑换/加池记录全淹掉。它们只出现在首页概览里
+   *   （而且首页只显示自己的记录，数量很少）。 */
+  swap: ['swap', 'swap-buy', 'swap-sell', 'lp-add', 'lp-remove', 'lp-claim'],
+  hacd: ['hacd-in', 'hacd-out', 'hacd-recv', 'hacd-send'],
+};
+
+/** 格式化金额：HAC 保留 4 位，其余用原值加千分位 */
+/**
+ * 格式化交易金额。
+ *
+ * ⚠ HAC 的两个来源量纲不同，必须区分（2026-12-10）：
+ *   · parseHacash() 返回的**已经换算好的十进制字符串**（如 "10.00000000"）
+ *   · SWAP 参数直接拿到的**zhu 整数**（如 1000000000 = 10 HAC）
+ * 原来只按 unit==='HAC' 一刀切，把 zhu 当 HAC 显示，
+ * 实测出现 "1000000000 HAC"（实际是 10 HAC）。
+ *
+ * @param {string|number} amount
+ * @param {string} unit
+ * @param {boolean} isZhu  true = amount 是 zhu 整数，需要 ÷1e8
+ */
+function fmtTxAmount(amount, unit, isZhu) {
+  if (amount == null || amount === '') return '';
+  const n = Number(amount);
+  if (!isFinite(n)) return String(amount) + (unit ? ' ' + unit : '');
+
+  if (unit === 'HAC') {
+    if (isZhu) {
+      // zhu → HAC，保留最多 8 位小数并去掉尾零
+      return (n / 1e8).toLocaleString('en-US',
+        { maximumFractionDigits: 8 }) + ' HAC';
+    }
+    // 已是十进制字符串，只做位数裁剪
+    const s = String(amount);
+    const dot = s.indexOf('.');
+    const txt = dot < 0 ? s : s.slice(0, dot + 5).replace(/\.?0+$/, '');
+    return txt + ' HAC';
+  }
+  return n.toLocaleString('en-US') + (unit ? ' ' + unit : '');
+}
+
+function fmtTxFee(feeParsed) {
+  if (!feeParsed || feeParsed.hac == null) return '';
+  const s = String(feeParsed.hac);
+  const dot = s.indexOf('.');
+  const txt = dot < 0 ? s : s.slice(0, dot + 7).replace(/\.?0+$/, '');
+  return txt + ' HAC';
+}
+
+function fmtTxTime(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts) * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay
+    ? `${p(d.getHours())}:${p(d.getMinutes())}`
+    : `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * 画交易列表。
+ * @param {HTMLElement} host
+ * @param {object} opts { limit, scope }
+ */
+/**
+ * 给 HACD 记录补上「对应多少 hacds」（2026-12-10）。
+ *
+ * 用户要求：HACD 存取记录要显示具体的钻石名和对应的 hacds 数量。
+ *
+ * 难点：交易里只有钻石名，**没有 hacds 数量** —— 那个数是按钻石分数算出来的
+ *   （hacds = Σ分数 × 1e8），而节点不给分数，只给 number + visual_gene。
+ *   所以要先取基因、再用 DiamondScore.analyse 现算。
+ *
+ * 做法：先按原样画（只有钻石名），再异步补金额并就地更新 DOM，
+ *   避免整页重绘造成闪烁。
+ */
+async function enrichHacdAmounts(host, records) {
+  console.log('[tx] enrichHacdAmounts 被调用，records=' + (records ? records.length : 'null'));
+  if (!host || !records) return;
+  // 收集所有需要算分的钻石名
+  const need = new Set();
+  for (const r of records) {
+    if (!String(r.kind).startsWith('hacd')) continue;
+    for (const nm of (r.names || [])) {
+      if (/^[A-Z]{6}$/.test(nm)) need.add(nm);
+    }
+  }
+  console.log('[tx] 需要算分的钻石:', need.size, '颗');
+  if (!need.size) return;
+
+  let genes;
+  try {
+    genes = await window.api.hacdGenes({ node: S.cfg.node, names: [...need] });
+  } catch (e) {
+    console.warn('[tx] hacdGenes 调用失败:', e && e.message);
+    return;
+  }
+  if (!genes || !genes.ok) {
+    console.warn('[tx] hacdGenes 返回异常:', genes && genes.error);
+    return;
+  }
+  console.log('[tx] hacdGenes 取到', (genes.list || []).length, '颗基因，需要', need.size, '颗');
+
+  // 名字 → 分数
+  const scoreOf = {};
+  for (const g of genes.list) {
+    try {
+      const r = DiamondScore.analyse(g.name, g.number, g.visual_gene);
+      scoreOf[g.name] = r.score || 0;
+    } catch (e) { scoreOf[g.name] = 0; }
+  }
+
+  if (typeof DiamondScore === 'undefined' || !DiamondScore || !DiamondScore.analyse) {
+    console.warn('[tx] DiamondScore 未加载，无法算 hacds 数量');
+    return;
+  }
+
+  // 就地更新每行的金额显示（用元素上存的记录，不依赖下标）
+  const rows = host.querySelectorAll('[data-rec]');
+  for (const el of rows) {
+    let rec;
+    try { rec = JSON.parse(decodeURIComponent(el.dataset.rec)); } catch (e) { continue; }
+    if (!rec || !String(rec.kind).startsWith('hacd')) continue;
+    const names = rec.names || [];
+    if (!names.length) continue;
+
+    let total = 0, known = 0;
+    for (const nm of names) {
+      if (scoreOf[nm] != null) { total += scoreOf[nm]; known++; }
+    }
+    if (!known) continue;
+
+    /* ⚠ 不用「≈」（2026-12-10）。
+       实测验证：合约池 118 颗钻石，本地 DiamondScore 算分合计 2462，
+       链上 res:hacd_score 也是 2462，**逐颗精确一致、差 0**。
+       既然算得准，就该用等号 —— 「约等于」会让用户怀疑数字对不对。 */
+    const hacds = total * 100000000;   // SCORE_SCALE
+    const amtEl = el.querySelector('.tx-amt');
+    const txt = `${hacds.toLocaleString('en-US')} hacds`;
+    if (amtEl) amtEl.textContent = txt;
+    else {
+      const main = el.querySelector('.tx-main');
+      if (main) {
+        const sp = document.createElement('span');
+        sp.className = 'tx-amt mono';
+        sp.textContent = txt;
+        main.appendChild(sp);
+      }
+    }
+  }
+}
+
+/**
+ * 交易页底部的「24 小时交易总量」（2026-12-10）。
+ *
+ * 需求：「流动性交易历史增加一个 24 小时交易总量显示」。
+ *
+ * 口径：把最近 24 小时内的 swap 记录按方向累加。
+ *   · 买入 hacds（swap_hac_to_ds）：投入 HAC、产出 hacds
+ *   · 卖出 hacds（swap_ds_to_hac）：投入 hacds、产出 HAC
+ * 所以「HAC 侧流量」= 买方向的 amountIn + 卖方向的 amountOut。
+ *
+ * ⚠ 金额是 zhu / atoms 原始整数，用 BigInt 累加避免精度丢失。
+ * ⚠ 只统计 swap，不含 lp-add / lp-remove（那是流动性增减，不是成交量）。
+ * ⚠ 数据来自本地缓存（600 块 ≈ 50 小时），够覆盖 24 小时。
+ *   如果用户很久没开钱包，窗口内可能不足 24 小时，此时标注实际覆盖时长。
+ */
+function render24hSummary(host, records) {
+  if (!host || !records) return;
+  /* 优先写进「同一个卡片里、列表之前」的槽位。
+     ⚠ 不用 document.getElementById（2026-12-10）：
+       同一个 id 在页面里可能出现多次（页面重绘、别的列表复用），
+       getElementById 拿到的不一定是当前这个卡片里的。
+     改成从 host（列表容器）向上找最近的 .card，再在里面找槽位。 */
+  const card = host.closest ? host.closest('.card') : null;
+  const slot = card ? card.querySelector('.tx-24h-slot') : null;
+
+  const now = Math.floor(Date.now() / 1000);
+  const since = now - 24 * 3600;
+
+  let hacVol = 0n;      // HAC 侧总流量（zhu）
+  let dsVol = 0n;       // hacds 侧总流量（atoms）
+  let count = 0;
+  let oldest = now;
+
+  for (const r of records) {
+    if (r.kind !== 'swap' && r.kind !== 'swap-buy' && r.kind !== 'swap-sell') continue;
+    const ts = Number(r.ts || 0);
+    if (!ts || ts < since) continue;
+    count++;
+    if (ts < oldest) oldest = ts;
+
+    const inV = BigInt(String(r.amount || 0));
+    const outV = BigInt(String(r.amountOut || 0));
+    if (r.unit === 'HAC') {          // 买入 hacds：HAC 进、hacds 出
+      hacVol += inV;
+      dsVol += outV;
+    } else {                          // 卖出 hacds：hacds 进、HAC 出
+      dsVol += inV;
+      hacVol += outV;
+    }
+  }
+
+  const hacTxt = (Number(hacVol) / 1e8).toLocaleString('en-US', { maximumFractionDigits: 4 });
+  const dsTxt = Number(dsVol).toLocaleString('en-US');
+
+  /* ⚠ 不要用「最老一笔交易距今多久」判断覆盖范围（2026-12-12）。
+   *
+   *   原来算 spanH = 现在 - 最老那笔的 ts，然后说「缓存仅覆盖 N 小时」。
+   *   这是错的：如果 7 小时前才有第一笔 swap，它就报「只覆盖 7 小时」，
+   *   可实际上我们有时长远超 24 小时的完整历史（索引器从 797773 扫起）。
+   *   「最近 7 小时没交易」不等于「数据只覆盖 7 小时」。
+   *
+   *   正确判据：**数据源能覆盖多久**，由调用方传入。
+   *     · 索引器模式：有完整历史 → 不需要提示
+   *     · 本地扫链模式：窗口是 2000 块 ≈ 7 天 → 也不需要提示
+   *   只有明确的短窗口才提示 —— 现在两条路径都够长，所以默认不提示。
+   */
+  const coverNote = '';
+
+  const el = document.createElement('div');
+  el.className = slot ? 'tx-24h-inline' : 'tx-24h';
+  el.innerHTML =
+    `<div class="tx-24h-hd">${esc(t('tx.24hTitle'))}</div>` +
+    `<div class="tx-24h-grid">` +
+      `<div><span class="k">${esc(t('tx.24hHac'))}</span>` +
+        `<b class="mono">${hacTxt} HAC</b></div>` +
+      `<div><span class="k">${esc(t('tx.24hDs'))}</span>` +
+        `<b class="mono">${dsTxt} hacds</b></div>` +
+      `<div><span class="k">${esc(t('tx.24hCount'))}</span>` +
+        `<b class="mono">${count}</b></div>` +
+    `</div>` + coverNote;
+
+  if (slot) {
+    slot.innerHTML = '';
+    slot.appendChild(el);
+  } else {
+    host.parentElement.appendChild(el);
+  }
+}
+
+/* 分页状态（2026-12-12）：每个列表独立记住当前页。
+   key 用 dataset.txKey 区分（home / trade / hacd）。 */
+const TX_PAGE = {};                    // key -> 当前页（0 起）
+/* 每页条数（2026-12-12 从 20 改为 10）。
+   用户实测：HACD 记录 16 条，每页 20 → 只有 1 页 → 没有翻页按钮，
+   看着像「只显示了 10 条、翻不到最早的」。改成 10 条一页，16 条就是 2 页，
+   首条注池记录直接能翻过去。 */
+const TX_PAGE_SIZE = 10;
+
+/* 各列表已见过的最大高度（按 pageKey），用于锁定容器高度，
+   避免翻页时底部按钮上下跳动（2026-12-12）。 */
+const TX_PAGE_MINH = {};
+
+async function renderTxList(host, opts = {}) {
+  if (!host) return;
+  const limit = opts.limit || 200;     // 一次拉多少条（不是每页多少）
+  const pageKey = opts.pageKey || (host.id || 'default');
+  const scope = opts.scope || 'all';        // 显示哪些分类
+  const dataScope = opts.data || 'mine';    // 数据来源：mine=我的，pool=公共
+  console.log('[tx] renderTxList scope=' + scope + ' data=' + dataScope + ' limit=' + limit);
+
+  /* ⚠ 只有 mine 模式需要解锁（2026-12-10）。
+     pool 模式展示的是「全体用户与合约的交互」，是公开链上数据 ——
+     未解锁钱包也应该能看到。原来一刀切拦截，导致新用户一进来
+     交易页和 HACD 页的历史区全是「请解锁钱包」，什么都看不到。 */
+  if (dataScope !== 'pool' && !S.addr) {
+    host.innerHTML = `<div class="muted">${t('tx.needUnlock')}</div>`;
+    return;
+  }
+
+  const allowed = SCOPE_KINDS[scope];
+
+  // 先用缓存画一版，避免空白等待
+  /* 记录过滤后的全量列表（供分页用），由 paint 更新 */
+  let allRows = [];
+
+  const paint = (records, scanning) => {
+    let full = records || [];
+    if (allowed) full = full.filter(r => allowed.includes(r.kind));
+    /* 首页「最近活动」排除运维类（2026-12-12）。
+       rent 是 keeper 的续租操作，一条记录只有「钻石编号,续租块数」，
+       对用户没有任何意义；而且数量极大（4000+），会把真实资金动作淹掉。 */
+    if (scope === 'all') full = full.filter(r => !OPS_KINDS.includes(r.kind));
+    allRows = full;
+
+    // 当前页
+    const totalPages = Math.max(1, Math.ceil(allRows.length / TX_PAGE_SIZE));
+    let page = TX_PAGE[pageKey] || 0;
+    if (page >= totalPages) page = totalPages - 1;
+    if (page < 0) page = 0;
+    TX_PAGE[pageKey] = page;
+
+    const start = page * TX_PAGE_SIZE;
+    const list = allRows.slice(start, start + TX_PAGE_SIZE);
+    console.log('[tx] paint scope=' + scope + ' 总条数=' + allRows.length +
+      ' 每页=' + TX_PAGE_SIZE + ' 总页数=' + totalPages + ' 当前页=' + (page + 1) +
+      ' 本页=' + list.length);
+
+    if (!list.length) {
+      host.innerHTML = `<div class="muted">${scanning ? t('tx.scanning') : t('home.recentEmpty')}</div>`;
+      return;
+    }
+    host.innerHTML = list.map((r, idx) => {
+      const m = TX_META[r.kind] || TX_META.other;
+      /* 双向金额（2026-12-10）：swap 记录带 amountOut/unitOut，
+         显示成「投入 → 保底产出」，比单个数字信息量大得多。
+         合约调用没有金额时，退而显示解出的参数。
+         r.isZhu = swap 参数给的是 zhu 整数，需要 ÷1e8。 */
+      let amt = fmtTxAmount(r.amount, r.unit, r.isZhu);
+      if (r.amountOut != null && r.amountOut !== '') {
+        amt = fmtTxAmount(r.amount, r.unit, r.isZhu) + ' → ' +
+              fmtTxAmount(r.amountOut, r.unitOut, r.isZhu);
+      } else if (!amt && r.params && r.params.length) {
+        amt = '参数 ' + r.params.join(', ');
+      }
+      const feeTxt = fmtTxFee(r.feeParsed);
+      const names = (r.names && r.names.length) ? r.names.join(',') : '';
+      // 公共流水（不是我发起的）标一个淡色来源，避免误会成自己的操作
+      const whoElse = (dataScope === 'pool' && r.mine === false && r.actor)
+        ? `<span class="tx-actor">${esc(String(r.actor).slice(0, 10))}…</span>` : '';
+      /* ⚠ 把记录对象直接存进 dataset（2026-12-10）。
+       *   原来存的是 paint 内 list 的下标，但 enrichHacdAmounts 拿它去索引
+       *   **原始 records 数组** —— 过滤/截断之后两者完全对不上，
+       *   结果就是钻石名显示了、hacds 金额永远补不上。
+       *   改成存 JSON，enrich 直接解析，不再依赖任何下标。 */
+      /* 用 encodeURIComponent 存记录（比 HTML 实体更稳）。
+       *   实体还原依赖浏览器实现，而且含引号的 JSON 放进属性里容易被截断。 */
+      const recEnc = encodeURIComponent(JSON.stringify(r));
+      return `<div class="tx-row" data-rec="${recEnc}" title="${esc(t('tx.clickDetail'))}">
+        <span class="tx-icon ${m.cls}">${m.icon}</span>
+        <span class="tx-main">
+          <span class="tx-title">${esc(t(m.key))}${whoElse}</span>
+          ${names ? `<span class="tx-sub">${esc(names)}</span>` : ''}
+          ${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : ''}
+        </span>
+        <span class="tx-side">
+          <span class="tx-time">${esc(fmtTxTime(r.ts))}</span>
+          ${feeTxt ? `<span class="tx-fee">${t('tx.fee')} ${esc(feeTxt)}</span>` : ''}
+        </span>
+      </div>`;
+    }).join('');
+
+    /* 点任意一行 → 弹详情（2026-12-10）。
+       记录里已带够了信息，不必再打节点。 */
+    host.querySelectorAll('[data-rec]').forEach(el => {
+      el.onclick = () => {
+        try {
+          const rec = JSON.parse(decodeURIComponent(el.dataset.rec));
+          if (rec) showTxModal(rec);
+        } catch (e) { /* 解析失败就不弹 */ }
+      };
+    });
+
+    /* 翻页控件（2026-12-12）
+     * 只在多于一页时出现。上一页/下一页 + 页码指示，
+     * 按钮在首尾页自动禁用。
+     *
+     * ⚠ 必须先清旧条再插新条（2026-12-12 修 bug）。
+     *   原来直接 appendChild，每点一次翻页就多出一条 ——
+     *   用户实测点两次后堆了 8 条「上一页/下一页」。
+     *   而 totalPages<=1 的分支又只 remove 一条，单页时也清不干净。
+     *   现在按 pageKey 生成唯一标记，先把同 key 的旧条全删掉，
+     *   再按需插一条。 */
+    /* 锁定列表高度，让翻页条不再上下跳（2026-12-12）。
+     * ⚠ 症状：第 1 页 10 行、第 2 页 6 行，列表矮了 4 行，
+     *   底部翻页条跟着往上窜 —— 用户点「下一页」时光标就落在空处。
+     * 做法：按 pageKey 记住渲染过的最高的那一页，把它设成 minHeight。
+     *   之后任何一页（哪怕只有 1 行）都把容器撑到同样高度，
+     *   翻页条始终停在原处。
+     * 窗口尺寸变化时行高会变，所以监听 resize 清掉缓存重新量。 */
+    if (!host.dataset.minhBound) {
+      host.dataset.minhBound = '1';
+      window.addEventListener('resize', () => { TX_PAGE_MINH = {}; }, { passive: true });
+    }
+    const curH = host.scrollHeight || 0;
+    const prevMax = TX_PAGE_MINH[pageKey] || 0;
+    const lockH = Math.max(prevMax, curH);
+    if (lockH > 0) {
+      TX_PAGE_MINH[pageKey] = lockH;
+      host.style.minHeight = lockH + 'px';
+    }
+
+    const pagerSel = '.tx-pager[data-pager-for="' + pageKey + '"]';
+    if (host.parentElement) {
+      host.parentElement.querySelectorAll(pagerSel).forEach((el) => el.remove());
+      if (totalPages > 1) {
+        const pager = document.createElement('div');
+        pager.className = 'tx-pager';
+        pager.dataset.pagerFor = pageKey;
+        pager.innerHTML =
+          `<button class="ghost" data-pg="prev"${page === 0 ? ' disabled' : ''}>‹ ${esc(t('tx.prev'))}</button>` +
+          `<span class="tx-pager-info">${page + 1} / ${totalPages}` +
+            `<span class="tx-pager-total">（${allRows.length}）</span></span>` +
+          `<button class="ghost" data-pg="next"${page >= totalPages - 1 ? ' disabled' : ''}>${esc(t('tx.next'))} ›</button>`;
+        pager.querySelector('[data-pg="prev"]').onclick = () => {
+          if (TX_PAGE[pageKey] > 0) { TX_PAGE[pageKey]--; paint(records, false); }
+        };
+        pager.querySelector('[data-pg="next"]').onclick = () => {
+          if (TX_PAGE[pageKey] < totalPages - 1) { TX_PAGE[pageKey]++; paint(records, false); }
+        };
+        host.parentElement.appendChild(pager);
+      }
+    }
+
+    /* 翻页 / 重绘后补算金额（2026-12-12 修 bug）。
+     * ⚠ paint 会把 host.innerHTML 整个换掉，之前 enrich 补好的
+     *   hacds 数量随之丢失，翻到第 2 页就退回「1 HACD」。
+     *   所以补算必须挂在 paint 内部，跟着每次重绘走。
+     *   分数已缓存在主进程内存，重复调用只是查表，没有额外开销。 */
+    if (scope === 'hacd' && list.length) {
+      enrichHacdAmounts(host, list).catch(() => {});
+    }
+  };
+
+  try {
+    /* 查交易历史：优先索引器（毫秒级），不可用才回退本地扫链（2026-12-12）。
+       索引器有数据时**完全不触发扫链**，界面立刻出来。 */
+    const cached = await window.api.txList({
+      address: S.addr, contract: S.cfg.contract, limit: 200,
+      /* ⚠ 传 scope（swap/hacd/all），不是 dataScope（mine/pool）（2026-12-12）。
+       *   dataScope 只决定「要不要解锁」和「mine 标记怎么显示」，
+       *   主进程用它去 SCOPE_TO_KINDS 查不到东西，会退化成返全部记录。
+       *
+       *   indexer 也不传：让主进程自己优先探本地 127.0.0.1:8124。
+       *   传远程地址会让它跳过本地探测（而远程没有 /txlist 接口）。 */
+      scope,
+      /* ⚠ dataScope 也要传（2026-12-12）：
+         'pool' = 公共流水（全体用户与合约的交互，不过滤地址）
+         其它  = 我的流水（按地址过滤，避免串入别人的记录） */
+      dataScope,
+    });
+    const recs0 = (cached && cached.ok && cached.data && cached.data.records) || [];
+    /* 有缓存就**立即画**，不等扫描（2026-12-10）。
+     * 2000 块窗口冷启动要 3 分钟，不能让界面一直转「正在扫描…」。 */
+    const fromIndexer = (cached && cached.source === 'indexer');
+
+    if (recs0.length) {
+      paint(recs0, false);   // 内部会补 hacds 金额
+      if (scope === 'swap') render24hSummary(host, recs0);
+    } else {
+      paint(recs0, true);   // 真没缓存才显示扫描中
+    }
+
+    /* 索引器命中 → 数据已经是全量历史，不必再扫链。
+       只有回退到本地缓存时，才需要后台扫链补数据。 */
+    if (fromIndexer) return;
+
+    /* 扫描进度提示：后台扫描期间在列表底部显示一行小字，
+       不遮挡已有内容。 */
+    const showProgress = (txt) => {
+      let el = host.parentElement && host.parentElement.querySelector('.tx-progress');
+      if (!el && host.parentElement) {
+        el = document.createElement('div');
+        el.className = 'tx-progress';
+        host.parentElement.appendChild(el);
+      }
+      if (el) el.textContent = txt;
+    };
+    const clearProgress = () => {
+      const el = host.parentElement && host.parentElement.querySelector('.tx-progress');
+      if (el) el.remove();
+    };
+    if (recs0.length) showProgress(t('tx.syncBg'));
+
+    /* 后台增量扫描，完成后重画。
+     * ⚠ 不要在这里写死 window（2026-12-10）。
+     *   原来固定传 5000，覆盖了后端按 scope 定的默认值
+     *   （pool=600 / mine=3000），导致 pool 模式每次都扫 5000 块 ——
+     *   碰上密集区（每块 100+ 笔）要几分钟，中途还可能超时失败，
+     *   lastHeight 推不动，用户看到的就是"记录一直不全"。
+     *   现在不传，让后端自己决定。 */
+    const r = await window.api.txSync({
+      node: S.cfg.node, address: S.addr, contract: S.cfg.contract,
+      /* ⚠ 这里传 scope（swap/hacd/all），不是 dataScope（2026-12-12）。
+         原来传 dataScope（'mine'/'pool'），txhistory.js 拿它当分类过滤条件，
+         认不出来就不过滤 —— 首页「最近活动」于是混进全网记录。 */
+      scope,
+      dataScope,
+    });
+    clearProgress();
+    if (r && r.ok && r.data) {
+      /* ⚠ 扫描返回的数据要再校验一次（2026-12-10）。
+         实测偶发：sync 说 ok，但 data.records 是空的 ——
+         因为主进程的 list() 里 contract 校验可能不匹配（比如 cfg 刚改过）。
+         这时重读一次缓存，避免界面停在「暂无记录」。 */
+      let recs = r.data.records || [];
+      if (!recs.length) {
+        const again = await window.api.txList({
+          address: S.addr, contract: S.cfg.contract, limit: 200, scope, dataScope,
+        });
+        recs = (again && again.ok && again.data && again.data.records) || [];
+        if (recs.length) console.warn('[tx] sync 返回空但缓存有数据，已从缓存重读');
+      }
+      paint(recs, false);   // 内部会补 hacds 金额
+      // 交易页显示 24 小时汇总（2026-12-10，放在列表上方）
+      if (scope === 'swap') render24hSummary(host, recs);
+    }
+  } catch (e) {
+    console.warn('[tx] 加载异常:', e && e.message);
+    const pg = host.parentElement && host.parentElement.querySelector('.tx-progress');
+    if (pg) pg.remove();
+    if (!host.innerHTML.trim()) {
+      host.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+    }
+  }
+}
+
+/**
+ * 交易详情弹窗（2026-12-10）。
+ * 用户反馈「交易内容应该能点开查看详细内容」——一条记录里能拿到的都列出来。
+ */
+function showTxModal(r) {
+  const body = document.getElementById('txModalBody');
+  const modal = document.getElementById('txModal');
+  if (!body || !modal) return;
+
+  const m = TX_META[r.kind] || TX_META.other;
+  const row = (k, v) => (v == null || v === '')
+    ? '' : `<div class="det-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`;
+
+  const d = r.ts ? new Date(Number(r.ts) * 1000) : null;
+  const timeStr = d ? d.toLocaleString() : '';
+
+  body.innerHTML =
+    `<div class="det" style="font-size:12.5px">
+      ${row(t('tx.dType'), t(m.key))}
+      ${row(t('tx.dAmount'), fmtTxAmount(r.amount, r.unit))}
+      ${r.names && r.names.length ? row(t('tx.dNames'), r.names.join(', ')) : ''}
+      ${row(t('tx.dDir'), r.dir === 'in' ? t('tx.dirIn') : t('tx.dirOut'))}
+      ${row(t('tx.dCounter'), r.counterparty)}
+      ${row(t('tx.dFee'), fmtTxFee(r.feeParsed))}
+      ${row(t('tx.dHeight'), r.height)}
+      ${row(t('tx.dTime'), timeStr)}
+      ${row(t('tx.dHash'), r.hash)}
+      ${r.actor ? row(t('tx.dActor'), r.actor) : ''}
+     </div>
+     <div class="muted" style="margin-top:10px;font-size:11.5px;word-break:break-all">
+       ${esc(r.hash)}
+     </div>`;
+  modal.hidden = false;
+}
+
+/* ============================================================================
+   交易页（2026-12-10）
+   ----------------------------------------------------------------------------
+   把「兑换」和「流动性」合成一页，用分段控件切换。
+   两者是同一件事的两面：换币和提供换币的池子。
+   ============================================================================ */
+function renderTradePage(host) {
+  if (S.tradeSeg !== 'lp') S.tradeSeg = 'swap';
+
+  const seg = document.createElement('div');
+  seg.className = 'seg';
+  seg.innerHTML = `
+    <button data-seg="swap" class="${S.tradeSeg === 'swap' ? 'on' : ''}">${t('tab.swap')}</button>
+    <button data-seg="lp"   class="${S.tradeSeg === 'lp'   ? 'on' : ''}">${t('tab.lp')}</button>`;
+  seg.querySelectorAll('[data-seg]').forEach(b => {
+    b.onclick = () => { S.tradeSeg = b.dataset.seg; renderPanels(); };
+  });
+  host.appendChild(seg);
+
+  const body = document.createElement('div');
+  host.appendChild(body);
+  if (S.tradeSeg === 'lp') renderLpPage(body);
+  else renderSwapPage(body);
+
+  // 流动性池交易历史（2026-12-10）—— 兑换/加池/撤池/领奖励的流水
+  const hist = document.createElement('div');
+  hist.className = 'card';
+  hist.style.marginTop = 'var(--sp-3)';
+  /* 24 小时汇总放在**列表上方**（2026-12-10 用户要求）：
+     先看总量再看明细，比滚到底部才看到统计更符合阅读习惯。 */
+  hist.innerHTML = `<div class="card-hd">${t('tx.poolTitle')}</div>
+                    <div class="tx-24h-slot"></div>
+                    <div class="tx-list" id="tradeTxList"><div class="muted">${t('tx.scanning')}</div></div>`;
+  host.appendChild(hist);
+  // 交易页展示「全体用户与合约」的交互流水
+  renderTxList(hist.querySelector('#tradeTxList'), { limit: 200, scope: 'swap', data: 'pool', pageKey: 'trade' });
 }
 
 function opCard(op) {
@@ -2698,7 +3678,20 @@ function renderVaultPage(host) {
     return;
   }
 
-  const unstaked = Math.max(0, d.hold - d.staked);
+  /* ⚠ 2026-12-10 修正：未质押 ≠ 持有 − 已质押。
+   *
+   *   d.hold   = 链上 asset 4001 的余额（还在自己钱包里的股权）
+   *   d.staked = 合约 B 里的 sh:<addr>（已质押进去的份额）
+   *
+   *   两者是**互斥的两堆**，不是"总量与已用"的关系：
+   *   质押时股权会从钱包转到合约 B，所以 hold 会自动减少。
+   *
+   *   原实现写 `Math.max(0, hold - staked)`，在"质押多于钱包余额"时
+   *   得出负数被截成 0 —— 实测用户持有 100、质押 1000，界面显示未质押 0，
+   *   而正确答案就是钱包里那 100 份。
+   *
+   *   正确算法：**未质押 = 钱包里还持有的份额**（即 d.hold）。 */
+  const unstaked = Math.max(0, Number(d.hold) || 0);
   const fmtHac = (zhu) => (Number(zhu || 0) / 1e8).toFixed(8);
   const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
 
@@ -2917,6 +3910,19 @@ function renderFundPanel(host) {
   on('#btnFundDsIn',   () => doFund('ds-in'));
   on('#btnFundDsOut',  () => doFund('ds-out'));
   on('#goHacdFromFund', () => goTab('hacd'));
+
+  /* ④ 金库分红（2026-12-10 从独立页签并入本页）
+   *   只有持有或质押过 3001 股份才渲染，否则整块不出现。
+   *   分红是"资金"的一部分：钱在合约里躺着，属于用户的资产。 */
+  if (vaultVisible()) {
+    const vaultHost = document.createElement('div');
+    vaultHost.id = 'vaultInFund';
+    host.appendChild(vaultHost);
+    try { renderVaultPage(vaultHost); } catch (e) {
+      console.warn('[vault] 渲染失败:', e && e.message);
+      vaultHost.remove();
+    }
+  }
 }
 
 // ---- 工具页：查询 / 运维 / 高级 ----
@@ -3743,10 +4749,23 @@ function schedulePostBroadcastRefresh() {
 // ===================== 顶部动作 =====================
 $('#saveNet').onclick = async () => {
   readCfgFromUI();
+  /* ⚠ 落盘时**绝不能存本地地址**（2026-12-09）。
+     本地节点是启动时自动拉起的临时服务，下次开钱包时它还没起来，
+     存进去的话用户会遇到「钱包连不上、要手动改回远程」。
+     所以保存时永远写用户自己配的那个地址（S.remoteCfg）。 */
+  let toSave = S.cfg;
+  if (S.nodeSource === 'local' && S.remoteCfg) {
+    toSave = Object.assign({}, S.cfg, {
+      node: S.remoteCfg.node,
+      indexer: S.remoteCfg.indexer,
+    });
+    // 用户此时看到的输入框是本地地址，要跟他说明白存的是什么
+    log(t('net.savedRemoteNode'), 'ok');
+  }
   // 主进程会校验端点格式（审计 C-H4），失败要告诉用户，不能假装成功
-  const r = await window.api.saveCfg(S.cfg);
+  const r = await window.api.saveCfg(toSave);
   if (r && r.ok === false) log(t('net.saveFail') + '：' + (r.error || ''), 'err');
-  else log(t('net.saved'), 'ok');
+  else if (S.nodeSource !== 'local') log(t('net.saved'), 'ok');
 };
 $('#pingNet').onclick = async () => {
   readCfgFromUI();
@@ -3770,11 +4789,20 @@ async function setAccount(addr, unlocked) {
     if (typeof renderHacdPanel === 'function') { /* 面板在切页时重建 */ }
   }
   S.addr = addr; S.unlocked = !!unlocked;
+  /* ⚠ 解锁状态变化时，pool 缓存里的 mine 标记需要重算（2026-12-10）。
+     pool 扫描在未解锁时 address 为空，所有记录 mine=false；
+     解锁后带着真实地址重扫，才能正确标出「哪些是我自己的操作」。
+     这里清掉已加载标记，下次进页面会重扫。 */
+  const _hc = document.querySelector('#hacdPanel #hacdTxList');
+  if (_hc) delete _hc.dataset.lastScan;
   $('#lockedView').hidden = !!unlocked;
   $('#unlockedView').hidden = !unlocked;
-  $('#overview').hidden = !unlocked;
+  /* 总览三卡只在首页显示（2026-12-10）。
+     以前这里是简单的 !unlocked，导致三张卡常驻在所有页签上方。 */
+  $('#overview').hidden = !overviewVisible();
+  applyOverviewCards();
   if (addr) $('#addr').textContent = addr;
-  if (!unlocked) { $('#overview').hidden = true; renderTabs(); return; }
+  if (!unlocked) { renderTabs(); renderPanels(); return; }
   // #4000 无管理员：不再做 adminProbe 探测
   readCfgFromUI();
   renderTabs();
@@ -3963,6 +4991,151 @@ $('#mBody').addEventListener('click', async (ev) => {
   }
 });
 
+// ===================== HACD 赎回定价（2026-12-10）=====================
+//
+// 用户要求：显示赎回要消耗多少 hacds。
+//
+// ⚠ 价格**必须**从链上取，不能自己算。合约的赎回成本有三段：
+//
+//     gross    = score × SCORE_SCALE(1e8)
+//     base_fee = gross × REDEEM_FEE_BPS(50)  / 10000      ← 固定 0.5%
+//     premium  = gross × premium_bps / 10000              ← 挑钻溢价，动态
+//     total    = gross + base_fee + premium
+//
+// premium 按「本次赎回的均分」与「池子均分」的差额算（CHERRY_SLOPE_BPS，
+// 上限 CHERRY_PREMIUM_MAX_BPS=3000 即 30%）—— 挑走比平均分高的稀有钻要加价。
+// 这个算法在合约里（HacdsDeFi3000.fitsh 的 quote_redeem），任何前端自算
+// 都可能与实扣不符。所以直接调 quote_redeem(sc)，拿到就是准的。
+//
+// 返回格式（实测）：
+//   {"ret":0,"ret_val":{"$tuple":[201000000, 1000000, 0, 1]}}
+//                                 ↑total    ↑fee    ↑prem_bps ↑ok
+//   flag=0 表示池子为空或分数不足（无法赎回）。
+
+/**
+ * 查赎回报价。
+ * @param {number} sc 这些钻石的总分数（合约里是整数分，不是 ×1e8 后的值）
+ * @returns {Promise<{ok:boolean,total:number,fee:number,premiumBps:number}|null>}
+ */
+async function quoteRedeem(sc) {
+  try {
+    const r = await window.api.contractCall({
+      node: S.cfg.node,
+      contract: S.cfg.contract,
+      fn: 'quote_redeem',
+      caller: S.addr || S.cfg.contract,
+      params: sc + ':u128',
+    });
+    if (!r || !r.ok) return null;
+    const tup = r.data && r.data.ret_val && r.data.ret_val.$tuple;
+    if (!Array.isArray(tup) || tup.length < 4) return null;
+    const [total, fee, premiumBps, flag] = tup.map(Number);
+    if (flag !== 1) return { ok: false, total: 0, fee: 0, premiumBps: 0 };
+    return { ok: true, total, fee, premiumBps };
+  } catch (e) { return null; }
+}
+
+/** 把 atoms 转成人类可读的 hacds 数量（atoms 就是个数，decimal=0）。 */
+function fmtDs(atoms) {
+  const n = Number(atoms) || 0;
+  if (n === 0) return '0';
+  // 整数就直接显示，带小数保留 2 位
+  return Number.isInteger(n) ? n.toLocaleString('en-US')
+                             : n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
+/**
+ * 渲染赎回成本预览块。
+ * @param {HTMLElement} host 挂载点
+ * @param {Array} picked 选中的钻石对象（要有 score）
+ */
+function renderRedeemCost(host, picked) {
+  if (!host) return;
+  if (!picked || !picked.length) { host.innerHTML = ''; return; }
+
+  const totalScore = picked.reduce((s, d) => s + (Number(d.score) || 0), 0);
+
+  host.innerHTML = `<div class="redeem-cost">
+      <div class="rc-row"><span>${t('rc.score')}</span><span class="mono">${totalScore} ${t('hacd.scoreUnit')}</span></div>
+      <div class="rc-row muted" id="rcCalc">${t('rc.calculating')}</div>
+    </div>`;
+
+  const calcEl = host.querySelector('#rcCalc');
+
+  quoteRedeem(totalScore).then((q) => {
+    if (!host.isConnected || !calcEl) return;     // 面板已重绘，放弃这次结果
+    if (!q) {
+      calcEl.className = 'rc-row muted';
+      calcEl.textContent = t('rc.quoteFail');
+      return;
+    }
+    if (!q.ok) {
+      calcEl.className = 'rc-row rc-warn';
+      calcEl.textContent = t('rc.poolEmpty');
+      return;
+    }
+    // 基础费和溢价分开列，让用户明白为什么比「分数×1e8」贵
+    const grossAtoms = totalScore * 100000000;
+    const baseFee = q.fee ? q.fee - Math.round(grossAtoms * (q.premiumBps || 0) / 10000) : 0;
+    const premium = q.total - grossAtoms - baseFee;
+    const rows = [];
+    rows.push(`<div class="rc-row"><span>${t('rc.gross')}</span><span class="mono">${fmtDs(grossAtoms)}</span></div>`);
+    if (baseFee > 0) {
+      rows.push(`<div class="rc-row muted"><span>${t('rc.baseFee')}</span><span class="mono">+${fmtDs(baseFee)}</span></div>`);
+    }
+    if (premium > 0) {
+      rows.push(`<div class="rc-row muted"><span>${t('rc.premium', { bps: q.premiumBps })}</span><span class="mono">+${fmtDs(premium)}</span></div>`);
+    }
+    calcEl.outerHTML =
+      rows.join('') +
+      `<div class="rc-row rc-total"><span>${t('rc.total')}</span><span class="mono">${fmtDs(q.total)} hacds</span></div>`;
+  }).catch(() => { if (calcEl) calcEl.textContent = t('rc.quoteFail'); });
+}
+
+/**
+ * 刷新赎回成本预览。
+ *
+ * 数据来源按**方向**取，不能只看勾选：
+ *   · 存入（in）  → 自己钱包里的钻石 S.hacdList（可勾选）
+ *   · 赎回（out） → 合约池里的钻石 S.poolHacdList
+ *
+ * ⚠ 池子里的钻石是**不可勾选**的（cardHtml(i, false, false)），
+ *   赎回走输入框 #redeemName 填名字。所以这里必须同时认
+ *   「勾选集合」和「输入框内容」两个来源 —— 只认勾选的话，
+ *   默认赎回路径永远拿不到数据，成本预览永远是空的。
+ */
+function refreshRedeemCost() {
+  const host = $('#redeemCost');
+  if (!host) return;
+
+  const byName = new Map();
+  for (const x of [].concat(S.hacdList || [], S.poolHacdList || [])) {
+    if (!byName.has(x.name)) byName.set(x.name, x);
+  }
+
+  /* 名字来源（2026-12-10 支持多选）：
+     ① 合约池的勾选 S.poolChecked —— 赎回的主路径
+     ② 输入框（可能逗号/空格分隔多个）
+     注意**不再**掺入 S.hacdChecked：那是左侧"存入"的勾选，混进来会算错。 */
+  const names = new Set(S.poolChecked || []);
+  const fromInput = (($('#redeemName') && $('#redeemName').value) || '')
+    .trim().toUpperCase();
+  for (const part of fromInput.split(/[\s,]+/)) {
+    if (/^[WTYUIAHXVMEKBSZN]{6}$/.test(part)) names.add(part);
+  }
+
+  const scored = [];
+  for (const n of names) {
+    const it = byName.get(n);
+    if (!it) continue;
+    scored.push({
+      name: n,
+      score: DiamondScore.analyse(it.name, it.number, it.visual_gene).score || 0,
+    });
+  }
+  renderRedeemCost(host, scored);
+}
+
 // ===================== HACD 收藏 =====================
 function renderHacdPanel() {
   const myGrid = $('#hacdGrid'), poolGrid = $('#poolHacdGrid'), filter = $('#hacdFilter');
@@ -4063,16 +5236,84 @@ function renderHacdPanel() {
       return { ...x, score: r.score, dims: r };
     }).sort((a, b) => b.score - a.score);
 
-    poolGrid.innerHTML = pitems.map(i => cardHtml(i, false, false)).join('');
-    poolGrid.querySelectorAll('.hacd-card').forEach(el => {
-      el.onclick = () => {
-        const n = el.dataset.name;
-        const inp = $('#redeemName');
-        if (inp) inp.value = n;
-        const item = pitems.find(x => x.name === n);
-        if (item) showHacdModal(item);
+    /* 合约池筛选（2026-12-10）
+       和左侧「我的钻石」用同一套筛选维度，但状态分开存（_pf_* vs _hf_*），
+       否则调左边会把右边的筛选也改掉。 */
+    const poolFilter = $('#poolFilter');
+    if (poolFilter) {
+      const fShape = window._pf_shape || '', fStyle = window._pf_style || '', fMin = window._pf_min || '';
+      const sortBy = window._pf_sort || 'scoreDesc';
+      const shapes = [...new Set(pitems.map(i => i.dims.shapes))].sort();
+      const styles = [...new Set(pitems.map(i => i.dims.styles_or_color))].sort();
+      const opt = (arr, sel) => '<option value="">' + t('hacd.all') + '</option>' +
+        arr.map(v => '<option value="' + v + '"' + (v === sel ? ' selected' : '') + '>' + v + '</option>').join('');
+      const sopt = (v, lk) => '<option value="' + v + '"' + (sortBy === v ? ' selected' : '') + '>' + t(lk) + '</option>';
+      poolFilter.innerHTML =
+        t('hacd.filterShape') + ' <select id="pfShape">' + opt(shapes, fShape) + '</select>' +
+        ' ' + t('hacd.filterStyle') + ' <select id="pfStyle">' + opt(styles, fStyle) + '</select>' +
+        ' ' + t('hacd.filterMin') + ' <input id="pfMin" style="width:56px" value="' + fMin + '" placeholder="0">' +
+        ' <select id="pfSort">' +
+          sopt('scoreDesc', 'hacd.sortScore') + sopt('scoreAsc', 'hacd.sortScoreAsc') +
+          sopt('numAsc', 'hacd.sortNum') + sopt('numDesc', 'hacd.sortNumDesc') + sopt('name', 'hacd.sortName') +
+        '</select>' +
+        ' <button id="pfClear" class="ghost">' + t('btn.clear') + '</button>';
+      poolFilter.querySelector('#pfShape').onchange = e => { window._pf_shape = e.target.value; renderHacdPanel(); };
+      poolFilter.querySelector('#pfStyle').onchange = e => { window._pf_style = e.target.value; renderHacdPanel(); };
+      poolFilter.querySelector('#pfMin').onchange = e => { window._pf_min = e.target.value; renderHacdPanel(); };
+      poolFilter.querySelector('#pfSort').onchange = e => { window._pf_sort = e.target.value; renderHacdPanel(); };
+      poolFilter.querySelector('#pfClear').onclick = () => {
+        window._pf_shape = window._pf_style = window._pf_min = '';
+        window._pf_sort = 'scoreDesc';
+        renderHacdPanel();
       };
-    });
+    }
+
+    // 应用筛选与排序
+    let shown = pitems.slice();
+    const fShape = window._pf_shape || '', fStyle = window._pf_style || '', fMin = window._pf_min || '';
+    if (fShape) shown = shown.filter(i => i.dims.shapes === fShape);
+    if (fStyle) shown = shown.filter(i => i.dims.styles_or_color === fStyle);
+    if (fMin) { const m = Number(fMin); if (isFinite(m)) shown = shown.filter(i => i.score >= m); }
+    const sortBy = window._pf_sort || 'scoreDesc';
+    const cmp = {
+      scoreDesc: (a, b) => b.score - a.score,
+      scoreAsc:  (a, b) => a.score - b.score,
+      numAsc:    (a, b) => (a.number || 0) - (b.number || 0),
+      numDesc:   (a, b) => (b.number || 0) - (a.number || 0),
+      name:      (a, b) => String(a.name).localeCompare(String(b.name)),
+    }[sortBy] || ((a, b) => b.score - a.score);
+    shown.sort(cmp);
+
+    if (!shown.length) {
+      poolGrid.innerHTML = '<div class="muted" style="font-size:12px">' + t('hacd.noMatch') + '</div>';
+    } else {
+      // pickable=true —— 现在池子里的钻石可以勾选，用于批量赎回
+      poolGrid.innerHTML = shown.map(i => cardHtml(i, S.poolChecked.includes(i.name), true)).join('');
+      poolGrid.querySelectorAll('.hacd-card').forEach(el => {
+        el.onclick = ev => {
+          const n = el.dataset.name;
+          // 点勾选圈 = 切换选中，不弹详情
+          if (ev.target.closest('[data-check]')) {
+            const k = S.poolChecked.indexOf(n);
+            if (k >= 0) S.poolChecked.splice(k, 1); else S.poolChecked.push(n);
+            // 同步到输入框，让成本预览跟着更新
+            const inp = $('#redeemName');
+            if (inp) inp.value = S.poolChecked.join(',');
+            renderHacdPanel();
+            return;
+          }
+          // 点其它区域 = 填进输入框 + 弹详情
+          const inp = $('#redeemName');
+          if (inp) { inp.value = n; S.poolChecked = [n]; refreshRedeemCost(); }
+          const item = pitems.find(x => x.name === n);
+          if (item) showHacdModal(item);
+        };
+      });
+    }
+
+    // 池内选择计数
+    const pcEl = $('#poolSelCount');
+    if (pcEl) pcEl.textContent = String(S.poolChecked.length);
   }
 
   // 同步「已选 N 颗」与预估
@@ -4095,11 +5336,26 @@ function renderHacdPanel() {
     }
   }
 
+  // 赎回成本预览（2026-12-10）—— 见 refreshRedeemCost 的注释
+  refreshRedeemCost();
+
   // ---- 事件绑定（每次重渲染都重新绑，元素是新建的）----
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
 
   on('#hacdLoadMine', () => loadHacdDetails());
   on('#hacdLoadPool', () => loadPoolHacd());
+
+  /* 赎回输入框：输入/粘贴后实时刷新成本（防抖 400ms，避免每个字符打一次节点） */
+  {
+    const inp = $('#redeemName');
+    if (inp) {
+      let timer = null;
+      inp.oninput = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => refreshRedeemCost(), 400);
+      };
+    }
+  }
 
   on('#hacdSelAll', () => {
     S.hacdChecked = (S.hacdList || []).map(x => x.name);
@@ -4116,13 +5372,74 @@ function renderHacdPanel() {
     runBatchHacd('in', S.hacdChecked.slice());
   });
 
-  // 批量赎回（右卡）：优先用输入框里的名字，没有则用勾选的
+  /* 批量赎回（右卡）—— 2026-12-10 改成支持多选
+     优先级：池内勾选 > 输入框里的单个名字。
+     原来是「输入框 > S.hacdChecked」，但 hacdChecked 是**左侧存入**的勾选集，
+     拿来赎回会张冠李戴（勾了要存的钻，结果被当成要赎回的）。 */
   on('#hacdBatchOut', () => {
-    const inp = ($('#redeemName') && $('#redeemName').value || '').trim().toUpperCase();
-    const names = /^[WTYUIAHXVMEKBSZN]{6}$/.test(inp) ? [inp] : S.hacdChecked.slice();
+    let names = S.poolChecked.slice();
+    if (!names.length) {
+      const inp = ($('#redeemName') && $('#redeemName').value || '').trim().toUpperCase();
+      if (/^[WTYUIAHXVMEKBSZN]{6}$/.test(inp)) names = [inp];
+    }
     if (!names.length) { log(t('hacd.needPick'), 'warn'); return; }
     runBatchHacd('out', names);
   });
+
+  // 池内全选 / 清空（2026-12-10）
+  on('#poolSelAll', () => {
+    const all = (S.poolHacdList || []);
+    let shown = all.slice();
+    const fShape = window._pf_shape || '', fStyle = window._pf_style || '', fMin = window._pf_min || '';
+    if (fShape || fStyle || fMin) {
+      shown = all.map(x => {
+        const r = DiamondScore.analyse(x.name, x.number, x.visual_gene);
+        return { ...x, score: r.score, dims: r };
+      }).filter(i => {
+        if (fShape && i.dims.shapes !== fShape) return false;
+        if (fStyle && i.dims.styles_or_color !== fStyle) return false;
+        if (fMin) { const m = Number(fMin); if (isFinite(m) && i.score < m) return false; }
+        return true;
+      });
+    }
+    S.poolChecked = shown.map(x => x.name);
+    const inp = $('#redeemName');
+    if (inp) inp.value = S.poolChecked.join(',');
+    renderHacdPanel();
+  });
+  on('#poolSelNone', () => {
+    S.poolChecked = [];
+    const inp = $('#redeemName');
+    if (inp) inp.value = '';
+    renderHacdPanel();
+  });
+
+  /* 合约池存取记录（2026-12-10）
+     容器在 #hacdPanel 里（不是 #panels）。
+
+     ⚠ 不能简单地用 dataset.loaded 做一次性防抖（改过两次都不对）：
+       · renderHacdPanel 每次勾选钻石都会重绘，若每次都重扫会打爆节点
+       · 但设了标记后如果 renderTxList 抛异常 / 被别的渲染覆盖，
+         标记还在，就永久卡在「正在扫描…」（用户实测遇到的）
+     现在用**时间戳节流**：60 秒内不重复扫，超时了重新扫。
+     这样既不会打爆节点，也能自愈。 */
+  {
+    const listEl = document.querySelector('#hacdPanel #hacdTxList');
+    if (listEl) {
+      const last = Number(listEl.dataset.lastScan || 0);
+      const now = Date.now();
+      // 节流：60 秒内不重扫；或列表还是空的（上次失败）就重试
+      const isEmpty = !listEl.querySelector('.tx-row');
+      if (now - last > 60000 || isEmpty) {
+        listEl.dataset.lastScan = String(now);
+        renderTxList(listEl, { limit: 200, scope: 'hacd', data: 'pool', pageKey: 'hacd' })
+          .catch((e) => {
+            console.warn('[tx] HACD 历史加载失败:', e && e.message);
+            listEl.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+          });
+      }
+    }
+  }
 }
 
 /** 一张钻石卡片（双卡布局共用） */
@@ -4182,6 +5499,15 @@ function showHacdModal(i) {
     '</div>';
   modal.hidden = false;
   const close = $('#hacdModalClose');
+  if (close) close.onclick = () => { modal.hidden = true; };
+  modal.onclick = ev => { if (ev.target === modal) modal.hidden = true; };
+}
+
+/** 交易详情弹窗的关闭 —— 在 boot() 里绑一次即可（元素是静态的）。 */
+function initTxModal() {
+  const modal = $('#txModal');
+  if (!modal) return;
+  const close = $('#txModalClose');
   if (close) close.onclick = () => { modal.hidden = true; };
   modal.onclick = ev => { if (ev.target === modal) modal.hidden = true; };
 }
@@ -4297,7 +5623,8 @@ function cooldownLeft(kind) {
 function fillDepositNames(names) {
   const csv = names.join(',');
   window._opPrefill = Object.assign({}, window._opPrefill, { redeem: { names: csv } });
-  S.tab = 'trade'; renderTabs(); renderPanels();
+  // redeem（存入兑换 hacds）属于 HACD 页签，不是交易页
+  S.tab = 'hacd'; renderTabs(); renderPanels();
   applyOpPrefill();
   log(t('hacd.fillBulk', { n: names.length }) + csv, 'ok');
 }
@@ -4305,7 +5632,8 @@ function fillDepositNames(names) {
 function fillRedeemNames(names) {
   const csv = names.join(',');
   window._opPrefill = Object.assign({}, window._opPrefill, { redeemHacd: { names: csv } });
-  S.tab = 'trade'; renderTabs(); renderPanels();
+  // redeemHacd（赎回 HACD）同样属于 HACD 页签
+  S.tab = 'hacd'; renderTabs(); renderPanels();
   applyOpPrefill();
   log(t('hacd.fillBulk', { n: names.length }) + csv, 'ok');
 }
@@ -4428,9 +5756,19 @@ function initPanelToggles() {
   UI.logH = S.cfg.logH || 0;
   applyI18nStatic();
   initPanelToggles();
+  initNodeSwitch();      // 节点来源徽章 + 自动切换监听（2026-12-09）
+  initTxModal();         // 交易详情弹窗关闭（2026-12-10）
   renderTabs();
   renderPanels();
   const st = await window.api.walletStatus();
-  if (st.unlocked) { setAccount(st.address, true); log(t('w.unlocked', { a: st.address }), 'ok'); }
-  else log(t('log.ready'));
+  if (st.unlocked) {
+    setAccount(st.address, true);
+    log(t('w.unlocked', { a: st.address }), 'ok');
+  } else {
+    /* 未解锁也要拉一次协议状态（2026-12-10）。
+       池子、价格、LP、hacds 流通量都是公开数据，首页应该直接可见。
+       setAccount 在未解锁时会提前 return，走不到 refreshOverview。 */
+    log(t('log.ready'));
+    refreshOverview().catch(() => {});
+  }
 })();

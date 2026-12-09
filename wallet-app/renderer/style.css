@@ -51,6 +51,18 @@ button:disabled{opacity:.5; cursor:not-allowed}
   padding:2px 7px; border-radius:var(--radius)}
 .muted{color:var(--muted)} .sep{color:var(--muted)}
 
+/* ---- 节点来源徽章（2026-12-09）----
+   远程=中性灰（正常工作状态，不抢眼），本地=绿（更快，值得高兴）。
+   有 peer 但没追平时用黄色描边提示「还在同步」。 */
+.node-badge{
+  font-size:var(--fs-xs); font-weight:600;
+  padding:2px 8px; border-radius:var(--radius-pill);
+  border:1px solid var(--border); white-space:nowrap; cursor:default;
+}
+.node-badge.is-remote{color:var(--text-dim); border-color:var(--border)}
+.node-badge.is-local{color:var(--green); border-color:var(--green);
+  background:rgba(61,214,140,.08)}
+
 /* 首区：资产总览 + 协议状态 */
 .overview{display:flex; gap:12px; padding:12px 14px 0; flex-wrap:wrap}
 .overview[hidden]{display:none}
@@ -73,9 +85,113 @@ button:disabled{opacity:.5; cursor:not-allowed}
 .proto-row .k{color:var(--muted)}
 .proto-row .v{font-family:Consolas,monospace}
 
+/* hacds 流通三件套（2026-12-10）—— 置顶强调，与普通行区分开。
+   第一行「实际流通」用主色加粗，是用户最关心的数；销毁行压暗，视觉上退后。 */
+.proto-row-hl{background:var(--bg-elev); border:1px solid var(--border)}
+.proto-row-hl:first-child{margin-bottom:2px}
+.proto-row-hl .k{color:var(--text); font-weight:600}
+.hl-green{color:var(--green); font-weight:700; font-size:13px}
+.hl-dim{color:var(--text-faint)}
+/* 销毁量用红色：语义上是「永久退出流通」，与绿色的流通量形成对照。
+   不做加粗，避免和流通量抢视觉重心 —— 红本身已经够醒目。 */
+.hl-burn{color:var(--red); font-weight:600}
+/* 行内小字补充说明：换行显示在主标签下方，不抢数字的注意力 */
+.k-sub{display:block; font-size:var(--fs-xs); font-weight:400;
+  color:var(--text-faint); margin-top:1px}
+
 .tabs{display:flex; gap:4px; padding:10px 14px 0; flex-wrap:wrap}
 .tabs button{border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom:none}
 .tabs button.on{background:var(--panel); border-color:var(--accent); color:var(--accent)}
+
+/* ---- 分段控件（2026-12-10）----
+   「交易」页内切换 兑换/流动性。比页签更轻，不抢主导航的视觉重量。 */
+.seg{display:inline-flex; gap:2px; padding:3px; border-radius:var(--radius-pill);
+  background:var(--bg-elev); border:1px solid var(--border); margin-bottom:var(--sp-4)}
+.seg button{border:none; background:transparent; color:var(--text-dim);
+  padding:6px 18px; border-radius:var(--radius-pill); cursor:pointer;
+  font-size:var(--fs-sm); font-weight:600; transition:background .15s, color .15s}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--card); color:var(--text); box-shadow:var(--shadow)}
+
+/* ---- 赎回成本预览（2026-12-10）----
+   紧贴赎回按钮上方。左边是名目、右边是数字，右侧数字用等宽字体对齐。 */
+.redeem-cost{margin-top:var(--sp-3); padding:var(--sp-3);
+  background:var(--bg-elev); border:1px solid var(--border);
+  border-radius:var(--radius-sm); font-size:var(--fs-sm)}
+.rc-row{display:flex; justify-content:space-between; align-items:baseline;
+  padding:2px 0; gap:var(--sp-3)}
+.rc-row.muted{color:var(--text-dim); font-size:var(--fs-xs)}
+.rc-total{margin-top:var(--sp-2); padding-top:var(--sp-2);
+  border-top:1px solid var(--border); font-weight:700; font-size:var(--fs-base)}
+.rc-total span:last-child{color:var(--blue)}
+.rc-warn{color:var(--amber)}
+
+/* ---- 交易历史列表（2026-12-10）----
+   紧凑的流水样式：图标 + 标题/金额 + 时间/手续费。
+   不用卡片边框，靠行间距和分隔线区隔，一屏能看很多条。 */
+.tx-list{display:flex; flex-direction:column; gap:1px}
+.tx-row{display:flex; align-items:center; gap:var(--sp-3);
+  padding:var(--sp-3) var(--sp-2); border-radius:var(--radius-sm);
+  transition:background .12s}
+.tx-row:hover{background:var(--card-hover)}
+.tx-row + .tx-row{border-top:1px solid var(--border)}
+
+.tx-icon{flex:0 0 26px; height:26px; display:flex; align-items:center;
+  justify-content:center; border-radius:50%; font-size:13px; font-weight:700;
+  background:var(--bg-elev); color:var(--text-dim)}
+.tx-icon.in{color:var(--green); background:rgba(61,214,140,.1)}
+.tx-icon.out{color:var(--amber); background:rgba(245,165,36,.1)}
+.tx-icon.swap{color:var(--blue); background:var(--blue-glow)}
+
+.tx-main{flex:1; min-width:0; display:flex; flex-direction:column; gap:2px}
+.tx-title{font-size:var(--fs-sm); font-weight:600; color:var(--text)}
+.tx-sub{font-size:var(--fs-xs); color:var(--text-faint);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tx-amt{font-size:var(--fs-sm); color:var(--text-dim)}
+
+.tx-side{flex:0 0 auto; display:flex; flex-direction:column;
+  align-items:flex-end; gap:2px; text-align:right}
+.tx-time{font-size:var(--fs-xs); color:var(--text-faint); font-variant-numeric:tabular-nums}
+.tx-fee{font-size:var(--fs-xs); color:var(--text-faint); opacity:.8;
+  font-variant-numeric:tabular-nums}
+
+@media (max-width:520px){
+  .tx-side .tx-fee{display:none}   /* 窄屏优先保证标题和金额 */
+}
+
+
+/* ---- 24 小时交易汇总（2026-12-10）----
+   放在交易列表下方，用一条分隔线隔开。三列等宽，数字用等宽字体对齐。 */
+.tx-24h{margin-top:var(--sp-4); padding-top:var(--sp-3);
+  border-top:1px solid var(--border)}
+.tx-24h-hd{font-size:var(--fs-xs); color:var(--text-dim);
+  font-weight:600; margin-bottom:var(--sp-2)}
+.tx-24h-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:var(--sp-3)}
+.tx-24h-grid > div{display:flex; flex-direction:column; gap:2px}
+.tx-24h-grid .k{font-size:var(--fs-xs); color:var(--text-faint)}
+.tx-24h-grid b{font-size:var(--fs-base); color:var(--text)}
+.tx-24h-note{display:block; margin-top:var(--sp-2);
+  font-size:var(--fs-xs); color:var(--amber)}
+@media (max-width:520px){
+  .tx-24h-grid{grid-template-columns:1fr; gap:var(--sp-2)}
+}
+
+/* ---- 首页快捷入口（2026-12-10）----
+   四个动作并排，手机上自动折成两行。图标在上、文字在下，一眼能认。 */
+.home-quick{display:grid; grid-template-columns:repeat(4,1fr);
+  gap:var(--sp-3); margin-bottom:var(--sp-4); max-width:880px}
+.home-q{display:flex; flex-direction:column; align-items:center; gap:6px;
+  padding:var(--sp-4) var(--sp-2); cursor:pointer;
+  background:var(--card); border:1px solid var(--border);
+  border-radius:var(--radius); color:var(--text);
+  font-size:var(--fs-sm); font-weight:600;
+  transition:border-color .15s, background .15s, transform .1s}
+.home-q:hover{border-color:var(--border-lit); background:var(--card-hover)}
+.home-q:active{transform:scale(.98)}
+.home-q-icon{font-size:20px; line-height:1; color:var(--blue)}
+@media (max-width:520px){
+  .home-quick{grid-template-columns:repeat(2,1fr)}
+}
 
 main{flex:1; overflow:auto; padding:14px}
 main[hidden]{display:none}
@@ -600,3 +716,36 @@ html[lang="zh-CN"] .modal-box .det-row .k::after { content: '：'; }
   border:1px solid rgba(208,135,112,.35);
   color:var(--warn,#d08770);
 }
+
+/* 后台同步提示：小字、淡色，不干扰已有内容 */
+.tx-progress{margin-top:var(--sp-3); font-size:var(--fs-xs);
+  color:var(--text-faint); text-align:center}
+.tx-progress::before{content:"⟳ "; display:inline-block;
+  animation:txspin 1.2s linear infinite}
+@keyframes txspin{to{transform:rotate(360deg)}}
+
+/* 列表上方的 24h 汇总槽位（无额外间距，靠内部 padding 控制） */
+.tx-24h-slot:empty{display:none}
+.tx-24h-inline{margin-bottom:var(--sp-4); padding-bottom:var(--sp-3);
+  border-bottom:1px solid var(--border)}
+.tx-24h-inline .tx-24h-hd{font-size:var(--fs-xs); color:var(--text-dim);
+  font-weight:600; margin-bottom:var(--sp-2)}
+.tx-24h-inline .tx-24h-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:var(--sp-3)}
+.tx-24h-inline .tx-24h-grid > div{display:flex; flex-direction:column; gap:2px}
+.tx-24h-inline .tx-24h-grid .k{font-size:var(--fs-xs); color:var(--text-faint)}
+.tx-24h-inline .tx-24h-grid b{font-size:var(--fs-base); color:var(--text)}
+.tx-24h-inline .tx-24h-note{display:block; margin-top:var(--sp-2);
+  font-size:var(--fs-xs); color:var(--amber)}
+@media (max-width:520px){
+  .tx-24h-inline .tx-24h-grid{grid-template-columns:1fr; gap:var(--sp-2)}
+}
+
+/* ---- 交易列表翻页（2026-12-12）---- */
+.tx-pager{display:flex; align-items:center; justify-content:center;
+  gap:var(--sp-4); margin-top:var(--sp-4); padding-top:var(--sp-3);
+  border-top:1px solid var(--border)}
+.tx-pager button{padding:4px 14px; font-size:var(--fs-sm)}
+.tx-pager button[disabled]{opacity:.35; cursor:default}
+.tx-pager-info{font-size:var(--fs-sm); color:var(--text-dim);
+  font-variant-numeric:tabular-nums}
+.tx-pager-total{color:var(--text-faint); font-size:var(--fs-xs)}

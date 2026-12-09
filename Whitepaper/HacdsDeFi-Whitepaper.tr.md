@@ -220,6 +220,35 @@ yakalayabildiği iki anda değişir: yatırma ve geri alma. Kontrat B'nin adresi
 > ağ dağıtımı) ve serial 3001 (ilk tur payları) birlikte geçersizdir. İki turun
 > serial'leri birbirinden bağımsızdır: karıştırılamaz, dönüştürülemez.
 
+### 2.5 Deflasyon: geri alınan ve yakılan ücretler
+
+hacds'nin toplam arzı ihraç anında 5.963.298.700.000.000 olarak sabitlenir. `AssetCreate` sonrasında **bir daha asla basılmaz**. Bunun üzerine protokol, dolaşımdaki miktarı sürekli azaltan bir kanal daha sunar.
+
+**Tetikleyici: HACD geri alınırken alınan %0,5 ücret.**
+
+hacds'yi tekrar HACD'ye çevirmek %0,5 oranında hacds ücretine tabidir. Bu ücret 8:2 bölünür:
+
+| Gideceği yer | Oran | İşlem |
+|---|---|---|
+| LP ödül havuzu | %80 | LP payına göre likidite sağlayıcılara dağıtılır; dolaşımda kalır |
+| **Geri alınan / yakılan** | **%20** | **Kontratın `tre:ds` kaydına yazılır, dolaşımdan kalıcı olarak çıkar** |
+
+Bu %20 kullanıcının talep edilebilir kotasından düşüldükten sonra hiçbir yol onu tekrar çıkaramaz — kontratta buna karşılık gelen bir çekim fonksiyonu yoktur. Dolaşım açısından bu hacds **yakılmış sayılır**: toplam arz değişmez, dolaşımdaki miktar azalır.
+
+**Bu, hacds'yi net deflasyonist bir varlık yapar.** Her geri alma dolaşımdaki miktarı azaltır, basım kanalı ise sıfırdır. Geri alma ne kadar hareketliyse yakım o kadar hızlıdır. Yakılan miktar protokol durum panelinde gerçek zamanlı görülebilir ve "dolaşımdaki hacds" satırıyla birlikte gösterilir.
+
+> Buradaki "yakım" **ekonomik** tanımıyla kullanılmıştır — dolaşımdan çıkmış, artık kimse tarafından kullanılamaz — zincir üzerindeki varlık kaydının silinmesi değil. serial 4000'in toplam arz alanı her zaman o sabit değerde kalır; değişen, bunun ne kadarının hâlâ piyasada olduğudur.
+
+**Neden böyle tasarlandı:**
+
+1. **Uzun vadeli tutanlara yarar.** Dolaşımdaki arz azalırken talep değişmezse, her hacds dayanak varlıkların daha büyük bir payına karşılık gelir. Bu, hiçbir dış koşula bağlı olmayan bir değer desteğidir.
+
+2. **Geri almanın kendi maliyetini taşımasını sağlar.** Geri alma sistemden çıkma eylemidir ve tutmaktan veya işlem yapmaktan daha pahalı olmalıdır. %20'lik yakım oranı bu maliyetin bir kısmını, çıkanların karşı tarafına dağıtmak yerine kalıcı olarak dibe çöktürür.
+
+3. **LP ödülleriyle dengelenir.** LP'lere giden %80 "sistemde kalanları ödüllendir"dir; %20'lik yakım "sistemdeki toplamı azalt"tır. Biri ekler, biri çıkarır; ücretlerin dolaşımdaki arzı tek yönlü şişirmesini önler.
+
+4. **Doğrulanabilir.** Yakılan miktar bir vaat değil, zincir üzerinde okunabilen bir sayıdır. Herkes `treasury_pending(1)` ile mevcut kümülatif yakım tutarını sorgulayıp burada yayımlanan tanımla karşılaştırabilir.
+
 ---
 
 ## 3. Dört belirleyici özellik
@@ -608,7 +637,7 @@ zamanda tüm Hacash ekosistemindeki en saf geek sözleşme ruhudur.
 | Test ağı | Yerel tam düğüm + çok adres, A/B/C/G dört grubu 40 işlevsel testin tamamı geçti |
 | Saldırı testleri | 43 saldırı senaryosu (yeniden giriş, önden koşma, fiyat manipülasyonu, alt taşma vb.) |
 | Sunucu tarafı | Tam düğüm / indeksleyici / oluşturma servisi / keeper hepsi çevrimiçi, açılışta otomatik başlıyor |
-| PC cüzdanı | v0.4.4, Windows kurulum paketi + kurulumsuz sürüm |
+| PC cüzdanı | v0.4.5, Windows kurulum paketi + kurulumsuz sürüm |
 | Android | v0.3.0, imzalı APK, arm64 |
 | Web sitesi | hacds.com (teknik rapor, belgeler, web konsolu) |
 

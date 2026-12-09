@@ -224,6 +224,35 @@ moments a hook can intercept: stake and unstake. Contract B's address is
 > together. The serials of the two rounds are independent: they cannot be mixed
 > and cannot be converted.
 
+### 2.5 Deflation: fees reclaimed and burned
+
+The total supply of hacds is fixed at 5,963,298,700,000,000 at issuance. After `AssetCreate` it is **never minted again**. On top of that, the protocol provides a channel that continuously reduces the circulating amount.
+
+**Trigger: the 0.5% fee charged when redeeming HACD.**
+
+Converting hacds back into HACD costs a 0.5% hacds fee. That fee is split 8:2:
+
+| Destination | Share | Handling |
+|---|---|---|
+| LP reward pool | 80% | Distributed to liquidity providers by LP share; stays in circulation |
+| **Reclaimed / burned** | **20%** | **Recorded in the contract's `tre:ds`, permanently withdrawn from circulation** |
+
+Once that 20% is deducted from the user's claimable quota, no path can take it out again — the contract contains no corresponding withdrawal function. From a circulation standpoint this hacds is **equivalent to being burned**: total supply is unchanged, the circulating amount falls.
+
+**This makes hacds a net-deflationary asset.** Every redemption reduces the circulating amount, while the minting channel is zero. The more active redemption is, the faster the burn. The burned amount is visible in real time on the protocol status panel, shown alongside the "circulating hacds" figure.
+
+> "Burn" here uses the **economic** definition — withdrawn from circulation, no longer usable by anyone — not the deletion of an on-chain asset record. The total-supply field of serial 4000 always stays at that fixed value; what changes is how much of it is still on the market.
+
+**Why it is designed this way:**
+
+1. **It benefits long-term holders.** When circulating supply falls and demand is unchanged, each hacds corresponds to a larger share of the underlying assets. This is a value support that depends on no external condition.
+
+2. **It makes redemption carry its proper cost.** Redeeming is the act of leaving the system, and should cost more than holding or trading. A 20% burn ratio permanently sinks part of that cost instead of redistributing it to the counterparty of those leaving.
+
+3. **It offsets LP rewards.** The 80% to LPs is "reward those who stay in the system"; the 20% burn is "shrink the total in the system". One adds, one subtracts, preventing fees from unilaterally inflating the circulating supply.
+
+4. **It is verifiable.** The burned amount is not a promise but an on-chain readable number. Anyone can query the current cumulative burn via `treasury_pending(1)` and check it against the definition published here.
+
 ---
 
 ## 3. Four Characteristics
@@ -619,7 +648,7 @@ entire Hacash ecosystem.
 | Testnet | Local full node + multiple addresses; groups A/B/C/G, 40 functional tests, all pass |
 | Attack tests | 43 attack scenarios (reentrancy, front-running, price manipulation, underflow, etc.) |
 | Server side | Full node / indexer / build service / keeper all online, autostart on boot |
-| PC wallet | v0.4.4, Windows installer + portable build |
+| PC wallet | v0.4.5, Windows installer + portable build |
 | Android | v0.3.0, signed APK, arm64 |
 | Website | hacds.com (whitepaper, docs, web console) |
 
