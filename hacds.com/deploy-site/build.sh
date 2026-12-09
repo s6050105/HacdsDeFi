@@ -76,6 +76,13 @@ FILES=(
   assets/img/hacds_icon_32.png
   assets/img/hacds_icon_64.png
 
+  # 全节点更新清单（2026-12-09）
+  # PC 钱包启动时拉这个文件判断要不要下载新节点。
+  # ⚠ 必须放在静态站里，而不能只放 GitHub 仓库 —— 客户端走
+  #   https://api.hacds.com/node/manifest.json，Worker 只服务静态资源，
+  #   文件不在 public/ 里就是 404。
+  node/manifest.json
+
   # 文章（2026-11-20）
   # 两篇技术复盘，三语 md 由 docview.js 在线渲染。
   # ⚠ 新增/改名文章时**必须同步改这里** —— build.sh 是白名单，

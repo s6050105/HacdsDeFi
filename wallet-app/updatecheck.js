@@ -38,9 +38,21 @@ const { spawnSync } = require('child_process');
 // 节点可执行文件名（官方发布包内就是这个名字）
 const NODE_EXE = 'hacash_fullnode_windows.exe';
 
+/* 更新源的候选清单。
+ *
+ * ⚠ 2026-12-09 修正：原来第二个源是 raw.githubusercontent.com，
+ *   国内实测 ECONNRESET（连接被重置），基本不可用。
+ *   现在主源是自建静态站（Cloudflare 托管，国内可达），
+ *   备用源换成 jsDelivr —— 它专为 CDN 设计，国内比 raw 稳得多。
+ *
+ *   两个都失败时保持现有节点版本，不影响使用（更新是增强不是依赖）。
+ */
 const MANIFEST_URLS = [
-  'https://api.hacds.com/node/manifest.json',
-  'https://raw.githubusercontent.com/s6050105/HacdsDeFi/main/node-manifest.json',
+  // ⚠ 主源是 hacds.com（官网静态站），**不是** api.hacds.com。
+  //   api.hacds.com 是独立的 Worker，只反代节点 RPC，没有静态资源 ——
+  //   拉 /node/manifest.json 会 404。这个域名的差异踩过一次，记下来。
+  'https://hacds.com/node/manifest.json',
+  'https://cdn.jsdelivr.net/gh/s6050105/HacdsDeFi@main/node-manifest.json',
 ];
 
 /** 下载到内存，带超时和大小上限（防止被塞一个巨大的文件把磁盘写满）。 */
@@ -276,15 +288,35 @@ class NodeUpdater {
 
   /** 下载并校验，成功则落到 pendingPath，等下次启动应用。 */
   async download(manifest, version) {
-    const url = manifest.url || manifest.download_url;
+    // manifest 支持 urls 数组（多源）或单个 url（向后兼容）。
+    // 按顺序尝试，第一个下成功的就用 —— 国内直连 GitHub 常被重置，
+    // 所以 manifest 里把镜像放前面。
+    const candidates = Array.isArray(manifest.urls)
+      ? manifest.urls.slice()
+      : [manifest.url || manifest.download_url].filter(Boolean);
     const expect = String(manifest.sha256 || '').toLowerCase();
-    if (!url || !expect) {
+    if (!candidates.length || !expect) {
       this.log('[update] manifest 缺少 url 或 sha256，拒绝下载');
       return { ok: false, reason: 'bad_manifest' };
     }
-    try {
-      const buf = await fetchBuffer(url, { timeoutMs: 180000 });
 
+    let buf = null, url = null;
+    for (const cand of candidates) {
+      try {
+        this.log('[update] 尝试下载：' + cand.split('/')[2]);
+        buf = await fetchBuffer(cand, { timeoutMs: 180000 });
+        url = cand;
+        break;
+      } catch (e) {
+        this.log('[update] 该源失败（' + e.message + '），换下一个');
+      }
+    }
+    if (!buf) {
+      this.log('[update] 所有下载源都失败，保持现有节点');
+      return { ok: false, reason: 'download_failed' };
+    }
+
+    try {
       // 官方发布的是 zip（hacash_fullnode_windows64.zip），需要解出 exe。
       // 先校验 zip 本身的哈希，再校验解出来的 exe —— 两道都要过。
       let exeBuf = buf;
