@@ -432,6 +432,36 @@ class Handler(BaseHTTPRequestHandler):
         # 按 mode 分流：默认 call（合约调用），transfer 走纯转账动作
         mode = req.get("mode") or "call"
 
+        # ---- redeem-hacd：用 hacds 赎回 HACD（2026-12-09 新增）----
+        #
+        # 之前官网把赎回标成「需要多动作交易，请用桌面版」，这个说法不准确 ——
+        # 桌面版走的是 txbuild 的顶层 `redeem-hacd` 子命令，**单笔交易**即可。
+        # 真正的限制是：构建服务压根没实现这个 mode，官网拿不到交易体。
+        #
+        # 安全边界：
+        #   · main 必须是交易主地址（付费+签名方），与 call 模式一致
+        #   · contract 必须是本合约（不允许指向任意地址）
+        #   · names 是 6 字母钻石名，逗号分隔，最多 MAX_DEPOSIT_COUNT 个
+        #   这里只构造**未签名**交易体交给钱包签名，服务端不持私钥。
+        if mode == "redeem-hacd":
+            err = self._validate_redeem_hacd(req)
+            if err:
+                return self._send({"error": err}, 400)
+            main = req["main"]
+            contract = req["contract"]
+            to_addr = req.get("to") or main
+            names = req["names"]
+            fee = req.get("fee")
+            ts = str(int(time.time()))
+            # 参数顺序与桌面版 host 一致：
+            #   redeem-hacd <main> <ts> <contract> <to> <name1,name2,...>
+            argv = [self.server.txbuild, "redeem-hacd", main, ts,
+                    contract, to_addr, ",".join(names)]
+            env = os.environ.copy()
+            if fee:
+                env["HACDS_FEE"] = str(fee)
+            return self._run_and_reply(argv, env, {"mode": "redeem-hacd"}, req)
+
         if mode == "transfer":
             err, extra = self._validate_transfer(req)
             if err:
@@ -580,6 +610,44 @@ class Handler(BaseHTTPRequestHandler):
         }
         resp.update(extra or {})
         return self._send(resp)
+
+    def _validate_redeem_hacd(self, req):
+        """校验 redeem-hacd 请求。返回错误字符串或 None。"""
+        main = req.get("main")
+        if not isinstance(main, str) or not ADDR_RE.match(main):
+            return "bad_main"
+
+        contract = req.get("contract")
+        if not isinstance(contract, str) or not ADDR_RE.match(contract):
+            return "bad_contract"
+        # 只允许本合约 —— 防止被当成「向任意合约构造调用」的通道
+        if contract != self.server.contract:
+            return "contract_not_allowed"
+
+        to_addr = req.get("to") or main
+        if not isinstance(to_addr, str) or not ADDR_RE.match(to_addr):
+            return "bad_to"
+
+        names = req.get("names")
+        if not isinstance(names, list) or not names:
+            return "bad_names"
+        if len(names) > 200:            # MAX_DEPOSIT_COUNT
+            return "too_many_names"
+        for n in names:
+            if not isinstance(n, str):
+                return "bad_name"
+            # 复用已有的钻石名校验（6 个元素周期表字母）
+            if not HACD_NAMES_RE.match(n.upper()):
+                return "bad_name"
+        # 同一笔里重复的名字会导致合约侧校验失败，提前拒绝
+        if len(set(n.upper() for n in names)) != len(names):
+            return "duplicate_names"
+
+        fee = req.get("fee")
+        if fee is not None:
+            if not isinstance(fee, str) or not re.match(r"^\d{1,3}:\d{1,3}$", fee):
+                return "bad_fee"
+        return None
 
     def _validate_transfer(self, req):
         """校验 transfer 请求。返回 (err, argv_extra)。

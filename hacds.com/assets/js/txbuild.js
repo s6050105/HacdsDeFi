@@ -222,12 +222,55 @@
     return r;
   }
 
-  async function redeemHacd(main, name) {
-    return {
-      ok: false,
-      error: t('tx.redeemUnsupported'),
-      unsupported: true,
-    };
+  /**
+   * 用 hacds 赎回 HACD。
+   *
+   * ⚠ 2026-12-09：此前这里直接返回「暂不支持，请用桌面钱包」，理由写的是
+   *   「该操作需要多动作交易」—— 这个说法不准确。桌面版走的是 txbuild 的
+   *   顶层 `redeem-hacd` 子命令，**单笔交易**即可。真正的限制是构建服务
+   *   没实现这个 mode，官网拿不到交易体。现在服务端已补上，官网同步支持。
+   *
+   * @param {string} main  交易主地址（付费 + 签名）
+   * @param {string|string[]} name 钻石名或名字数组
+   * @param {string} [to]  指定赎回给谁，默认 main
+   */
+  async function redeemHacd(main, name, to) {
+    const names = (Array.isArray(name) ? name : String(name).split(/[\s,]+/))
+      .map(s => String(s).trim().toUpperCase())
+      .filter(Boolean);
+    if (!names.length) throw new Error(t('tx.badHacdNames'));
+
+    const r = await fetch(base() + '/api/build', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'redeem-hacd',
+        main,
+        contract: CFG.contract,
+        to: to || main,
+        names,
+      }),
+    }).then(x => x.json());
+
+    if (r.error) {
+      const map = {
+        build_service_unconfigured: t('tx.buildUnconfigured'),
+        bad_main: t('tx.badMain'),
+        bad_contract: t('tx.badContract'),
+        contract_not_allowed: t('tx.contractNotAllowed'),
+        bad_to: t('tx.badTo'),
+        bad_names: t('tx.badHacdNames'),
+        bad_name: t('tx.badHacdNames'),
+        duplicate_names: t('tx.dupNames'),
+        too_many_names: t('tx.tooManyNames'),
+        bad_fee: t('tx.badFee'),
+        rate_limited: t('tx.rateLimited'),
+        build_failed: t('tx.buildFailed') + (r.detail || ''),
+      };
+      throw new Error(map[r.error] || (r.detail ? r.error + ': ' + r.detail : r.error));
+    }
+    if (!r.txbody) throw new Error(t('tx.emptyTxbody'));
+    return r;
   }
 
   /* ---------- 单位换算 ---------- */
