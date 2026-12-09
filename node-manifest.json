@@ -1,0 +1,17 @@
+{
+  "_comment": "Hacash 全节点更新清单。钱包启动时比对 version，有新版本才下载。两个字段都校验：sha256 是 zip 包本身的哈希，exe_sha256 是解压后 exe 的哈希。",
+  "version": "1.4.0",
+  "url": "https://github.com/hacash/fullnode/releases/download/1.4.0/hacash_fullnode_windows64.zip",
+  "archive": "zip",
+  "archive_entry": "hacash_fullnode_windows.exe",
+  "sha256": "04dcfc93d9fad69e9f967ab162447a47b1d2be0260098b9b632d39793200b983",
+  "exe_sha256": "e06b25f279bff02fbbcdfae7ea369404cd65e486bb5674a66f90405b073e8fbd",
+  "size": 3578479,
+  "published_at": "2026-11-19T02:18:57Z",
+  "source": "https://github.com/hacash/fullnode",
+  "_notes": [
+    "v1.4.0 的数据库后端从 sled 换成了 leveldb-sys，链数据格式与 v1.3.0 不兼容。",
+    "从 1.3.x 升级时需要清空 node-data 目录重新同步，否则节点启动会报数据格式错误。",
+    "demo 数据：同步到主网当前高度约需 30 分钟（用户实测）。"
+  ]
+}

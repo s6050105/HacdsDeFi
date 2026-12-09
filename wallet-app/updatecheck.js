@@ -29,11 +29,15 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { spawnSync } = require('child_process');
 
 /* 更新源的候选清单。
    第一个是自建服务（可控、国内可达），第二个是 GitHub 兜底。
    两个都失败就用安装包自带的版本。 */
+// 节点可执行文件名（官方发布包内就是这个名字）
+const NODE_EXE = 'hacash_fullnode_windows.exe';
+
 const MANIFEST_URLS = [
   'https://api.hacds.com/node/manifest.json',
   'https://raw.githubusercontent.com/s6050105/HacdsDeFi/main/node-manifest.json',
@@ -83,6 +87,54 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
 }
 
+/**
+ * 从 zip 缓冲区里取出一个文件。
+ *
+ * 官方发布的是 hacash_fullnode_windows64.zip，里面只有一个 exe + 配置模板。
+ * 这里手写最小 ZIP 解析，避免引入解压依赖（Electron 打包体积敏感）。
+ * 只支持 stored(0) 和 deflate(8) —— 官方包就是 deflate。
+ */
+function extractFromZip(zipBuf, entryName) {
+  try {
+    // 找 End of Central Directory（EOCD，签名 0x06054b50）
+    let eocd = -1;
+    for (let i = zipBuf.length - 22; i >= 0 && i > zipBuf.length - 65558; i--) {
+      if (zipBuf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) return null;
+
+    const cdCount = zipBuf.readUInt16LE(eocd + 10);
+    let off = zipBuf.readUInt32LE(eocd + 16);
+
+    for (let n = 0; n < cdCount; n++) {
+      if (zipBuf.readUInt32LE(off) !== 0x02014b50) return null;
+      const method = zipBuf.readUInt16LE(off + 10);
+      const compSize = zipBuf.readUInt32LE(off + 20);
+      const nameLen = zipBuf.readUInt16LE(off + 28);
+      const extraLen = zipBuf.readUInt16LE(off + 30);
+      const cmtLen = zipBuf.readUInt16LE(off + 32);
+      const localOff = zipBuf.readUInt32LE(off + 42);
+      const name = zipBuf.toString('utf8', off + 46, off + 46 + nameLen);
+
+      if (name === entryName) {
+        // 读 local header 拿数据起点
+        if (zipBuf.readUInt32LE(localOff) !== 0x04034b50) return null;
+        const lNameLen = zipBuf.readUInt16LE(localOff + 26);
+        const lExtraLen = zipBuf.readUInt16LE(localOff + 28);
+        const dataStart = localOff + 30 + lNameLen + lExtraLen;
+        const raw = zipBuf.subarray(dataStart, dataStart + compSize);
+        if (method === 0) return Buffer.from(raw);
+        if (method === 8) return zlib.inflateRawSync(raw);
+        return null;
+      }
+      off += 46 + nameLen + extraLen + cmtLen;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** 读本地节点文件的版本（跑 `--version` 取输出里的 vX.Y.Z）。取不到返回 null。 */
 function localNodeVersion(exePath) {
   try {
@@ -120,8 +172,8 @@ class NodeUpdater {
     this.binDir = opts.binDir;
     this.stateDir = opts.stateDir;
     this.log = opts.log || (() => {});
-    this.exePath = path.join(this.binDir, 'fullnode.exe');
-    this.pendingPath = path.join(this.stateDir, 'fullnode.exe.new');
+    this.exePath = path.join(this.binDir, NODE_EXE);
+    this.pendingPath = path.join(this.stateDir, NODE_EXE + '.new');
     this.pendingMeta = path.join(this.stateDir, 'fullnode.pending.json');
     this.stampPath = path.join(this.stateDir, 'update-check.json');
   }
@@ -150,7 +202,8 @@ class NodeUpdater {
         fs.copyFileSync(this.pendingPath, this.exePath);
         fs.unlinkSync(this.pendingPath);
         fs.unlinkSync(this.pendingMeta);
-        this.log('[update] 已应用新节点 ' + (meta.version || '') + '（旧版备份在 fullnode.exe.bak）');
+        this.log('[update] 已应用新节点 ' + (meta.version || '') +
+          '（旧版备份在 ' + NODE_EXE + '.bak）');
         return { applied: true, version: meta.version };
       } catch (e) {
         // 覆盖失败（文件被占用 / 权限不足）：保留 pending，下次再试
@@ -231,20 +284,48 @@ class NodeUpdater {
     }
     try {
       const buf = await fetchBuffer(url, { timeoutMs: 180000 });
-      const got = sha256(buf);
-      if (got !== expect) {
-        this.log('[update] SHA256 不匹配，丢弃（期望 ' + expect.slice(0, 12) +
-          '… 实得 ' + got.slice(0, 12) + '…）');
-        return { ok: false, reason: 'hash_mismatch' };
+
+      // 官方发布的是 zip（hacash_fullnode_windows64.zip），需要解出 exe。
+      // 先校验 zip 本身的哈希，再校验解出来的 exe —— 两道都要过。
+      let exeBuf = buf;
+      if (manifest.archive === 'zip' || /\.zip$/i.test(url)) {
+        const got = sha256(buf);
+        if (got !== expect) {
+          this.log('[update] zip SHA256 不匹配，丢弃（期望 ' + expect.slice(0, 12) +
+            '… 实得 ' + got.slice(0, 12) + '…）');
+          return { ok: false, reason: 'hash_mismatch' };
+        }
+        const entry = manifest.archive_entry || 'hacash_fullnode_windows.exe';
+        exeBuf = extractFromZip(buf, entry);
+        if (!exeBuf) {
+          this.log('[update] zip 里找不到 ' + entry);
+          return { ok: false, reason: 'bad_archive' };
+        }
+        // 若有 exe 自身的哈希，也要校验
+        const exeExpect = String(manifest.exe_sha256 || '').toLowerCase();
+        if (exeExpect) {
+          const exeGot = sha256(exeBuf);
+          if (exeGot !== exeExpect) {
+            this.log('[update] exe SHA256 不匹配，丢弃');
+            return { ok: false, reason: 'hash_mismatch' };
+          }
+        }
+      } else {
+        const got = sha256(buf);
+        if (got !== expect) {
+          this.log('[update] SHA256 不匹配，丢弃');
+          return { ok: false, reason: 'hash_mismatch' };
+        }
       }
+
       fs.mkdirSync(this.stateDir, { recursive: true });
-      fs.writeFileSync(this.pendingPath, buf);
+      fs.writeFileSync(this.pendingPath, exeBuf);
       fs.writeFileSync(this.pendingMeta, JSON.stringify({
-        version, sha256: got, downloadedAt: Date.now(), url,
+        version, sha256: sha256(exeBuf), downloadedAt: Date.now(), url,
       }, null, 2));
       this.log('[update] 下载完成 ' + version + '（' +
-        (buf.length / 1024 / 1024).toFixed(1) + ' MB），下次启动生效');
-      return { ok: true, downloaded: true, version, bytes: buf.length };
+        (exeBuf.length / 1024 / 1024).toFixed(1) + ' MB），下次启动生效');
+      return { ok: true, downloaded: true, version, bytes: exeBuf.length };
     } catch (e) {
       this.log('[update] 下载失败：' + e.message);
       return { ok: false, reason: 'download_failed' };

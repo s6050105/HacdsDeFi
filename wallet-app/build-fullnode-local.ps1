@@ -43,18 +43,26 @@ $svcDir = Join-Path $extra 'services'
 New-Item -ItemType Directory -Path $binDir, $svcDir -Force | Out-Null
 
 # ---- 2. Full node ----
-# Prefer the v1.3.0 build: the contract needs hacd_*_batch gene views.
+#
+# Ship v1.4.0 (latest official). It provides the hacd_*_batch gene views the
+# contract needs, and is what node-manifest.json advertises.
+#
+# NOTE: v1.4.0 changed the database backend from sled to leveldb-sys, so chain
+# data is NOT compatible with v1.3.x. Users upgrading must clear node-data.
+$NODE_EXE_NAME = 'hacash_fullnode_windows.exe'
 $nodeCandidates = @(
-  'D:\hacash_v130_build\fullnode.exe',
-  (Join-Path $HERE 'bin\fullnode.exe')
+  (Join-Path $HERE "bin\$NODE_EXE_NAME"),
+  (Join-Path $HERE 'bin\fullnode.exe'),
+  "$env:TEMP\nodecheck\ext\$NODE_EXE_NAME",
+  'D:\hacash_v130_build\fullnode.exe'
 )
 $nodeSrc = $nodeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $nodeSrc) {
-  throw "fullnode.exe not found. Build the v1.3.0 node first, or place it in wallet-app\bin\"
+  throw "full node not found. Download hacash_fullnode_windows64.zip from https://github.com/hacash/fullnode/releases and extract $NODE_EXE_NAME into wallet-app\bin\"
 }
-Copy-Item $nodeSrc (Join-Path $binDir 'fullnode.exe') -Force
+Copy-Item $nodeSrc (Join-Path $binDir $NODE_EXE_NAME) -Force
 $nodeMb = [math]::Round((Get-Item $nodeSrc).Length / 1MB, 1)
-Write-Host "  [OK] fullnode.exe ($nodeMb MB)" -ForegroundColor Green
+Write-Host "  [OK] $NODE_EXE_NAME ($nodeMb MB)" -ForegroundColor Green
 
 # Version gate: must be v1.3.0+
 #
@@ -79,7 +87,7 @@ enable = false
 enable = false
 "@ | Set-Content -Path $tmpIni -Encoding ASCII
   # Start briefly and capture the banner, then kill it.
-  $p = Start-Process -FilePath (Join-Path $binDir 'fullnode.exe') `
+  $p = Start-Process -FilePath (Join-Path $binDir $NODE_EXE_NAME) `
         -ArgumentList "`"$tmpIni`"" -PassThru -NoNewWindow -RedirectStandardOutput `
         (Join-Path $env:TEMP 'hacds-vercheck.out') -RedirectStandardError `
         (Join-Path $env:TEMP 'hacds-vercheck.err') -ErrorAction SilentlyContinue

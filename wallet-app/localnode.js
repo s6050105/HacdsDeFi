@@ -43,6 +43,9 @@ const http = require('http');
 
 /* ---------- 默认配置 ---------- */
 
+// 节点可执行文件名（与官方发布包一致）
+const NODE_EXE = 'hacash_fullnode_windows.exe';
+
 const PORTS = {
   node: 8082,       // 全节点 RPC
   nodeP2P: 3337,    // 全节点 p2p（需对外，用于与其它节点同步）
@@ -264,7 +267,7 @@ class LocalNodeManager {
   }
 
   async _startNode() {
-    const exe = this.binPath('fullnode.exe');
+    const exe = this.binPath(NODE_EXE);
     if (!fs.existsSync(exe)) {
       throw new Error('找不到全节点程序: ' + exe);
     }
@@ -369,31 +372,56 @@ class LocalNodeManager {
    * 由调用方显式传入，**不落盘**——只放在环境变量里给子进程。
    */
   async _startKeeper(keeperOpts) {
+    return this.startKeeper(keeperOpts);
+  }
+
+  /**
+   * 独立启动 keeper（2026-12-09）。
+   *
+   * 与 start() 分开，因为 keeper 是**按需开启**的：它会持续花费 HAC
+   * （每键 0.07 HAC 的报酬从金库出，gas 从 keeper 地址出），
+   * 不该跟着钱包启动就默认跑。
+   *
+   * 用主钱包的私钥和余额：续租交易的 tx.main 就是 mainAddr，
+   * gas 从它扣，报酬也回到它。
+   */
+  async startKeeper(opts) {
     const script = this.servicesPath('hacds_keeper.py');
     if (!fs.existsSync(script)) {
-      this.log('[local] 跳过 keeper：找不到 ' + script);
+      throw new Error('找不到 keeper 脚本: ' + script);
+    }
+    if (!opts || !opts.hexKey) {
+      throw new Error('未提供私钥');
+    }
+    if (this.procs.keeper) {
+      this.log('[local] keeper 已在运行');
       return;
     }
-    if (!keeperOpts.hexKey) {
-      this.log('[local] 跳过 keeper：未提供私钥');
-      return;
-    }
+
     this.log('[local] 启动 keeper…');
     this._setState({ keeper: 'starting' });
 
-    const args = [script, 'daemon',
-      '--node', 'http://127.0.0.1:' + PORTS.node,
-      '--host', '127.0.0.1',
-      '--port', String(PORTS.indexer),
-      '--contract', this.contract,
-      '--interval', String(keeperOpts.interval || 3600)];
+    const node = 'http://127.0.0.1:' + PORTS.node;
+    const args = [
+      script, 'daemon',
+      '--node', node,
+      '--indexer', 'http://127.0.0.1:' + PORTS.indexer,
+      '--contract', opts.contract || this.contract,
+      '--main', opts.mainAddr,
+      '--interval', String(opts.interval || 1800),
+      '--period', String(opts.period || 3000),
+      '--include-addr-keys',
+    ];
+    if (opts.vault) {
+      args.push('--vault', opts.vault, '--vault-period', '1000');
+    }
 
     const child = spawn(this.pythonPath(), args, {
       cwd: this.userDataDir,
       windowsHide: true,
       // 私钥只经环境变量传给子进程，不进 argv（ps / 进程列表看不到）
       env: Object.assign({}, process.env, {
-        HACDS_KEEPER_KEY_HEX: keeperOpts.hexKey,
+        HACDS_KEEPER_KEY_HEX: opts.hexKey,
       }),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -402,10 +430,26 @@ class LocalNodeManager {
     child.stdout.on('data', (d) => this._pipe('keeper', d));
     child.stderr.on('data', (d) => this._pipe('keeper', d));
     child.on('exit', (code) => {
+      delete this.procs.keeper;
       if (this._shuttingDown) return;
       this.log('[local] keeper 退出，code=' + code);
       this._setState({ keeper: code === 0 ? 'stopped' : 'failed' });
     });
+    child.on('error', (e) => {
+      delete this.procs.keeper;
+      this.log('[local] keeper 启动错误: ' + e.message);
+      this._setState({ keeper: 'failed' });
+    });
+  }
+
+  /** 独立停止 keeper，不影响其它服务。 */
+  stopKeeper() {
+    const p = this.procs.keeper;
+    if (!p) { this._setState({ keeper: 'stopped' }); return; }
+    this.log('[local] 停止 keeper…');
+    killTree(p.pid);
+    delete this.procs.keeper;
+    this._setState({ keeper: 'stopped' });
   }
 
   /* ---- 日志节流 ----

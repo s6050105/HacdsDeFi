@@ -63,6 +63,9 @@ WHITELIST=(
   "HacdsDeFi-README.md"
   "README.en.md"
   "SHA256SUMS.txt"
+  # 全节点更新清单（2026-12-09）：钱包启动时比对它决定是否下载新节点。
+  # 放在仓库根，发布后通过 raw.githubusercontent 提供给客户端兜底。
+  "node-manifest.json"
 
   # 白皮书（三语 + RPC/用户手册）
   #

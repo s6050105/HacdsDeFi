@@ -2931,6 +2931,7 @@ function renderToolsPanel(host) {
     { id: 'query',    labelKey: 'tools.query' },
     { id: 'ops',      labelKey: 'tools.ops' },
     { id: 'rent',     labelKey: 'tools.rent' },
+    { id: 'keeper',   labelKey: 'tools.keeper' },
     { id: 'local',    labelKey: 'tools.local' },
     { id: 'advanced', labelKey: 'tools.advanced' },
   ];
@@ -2952,6 +2953,7 @@ function renderToolsPanel(host) {
   if (g === 'query') { renderQueryPanel(host); return; }
   if (g === 'advanced') { renderComboPanel(host); renderOfflinePanel(host); return; }
   if (g === 'rent') { renderRentPanel(host); return; }
+  if (g === 'keeper') { renderKeeperPanel(host); return; }
   if (g === 'local') { renderLocalNodePanel(host); return; }
 
   // ---- ops：金库清扫 + 清算监控 ----
@@ -3019,6 +3021,97 @@ function rentHealthHtml(h) {
  *   2. 链数据存在哪、占多大
  *   3. 节点版本，以及能不能更新
  */
+/**
+ * Keeper 页签（2026-12-09）。
+ *
+ * 一键续租：用自己的余额和私钥，定期把合约的存储键续上。
+ * 不续的后果：键过期 → 所有相关操作整笔回滚（StorageNotActive 108）。
+ *
+ * ⚠ 这是持续花钱的操作（gas + 每键报酬），必须让用户看清成本再开。
+ */
+function renderKeeperPanel(host) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <h3>${t('keeper.title')}</h3>
+    <p class="muted" style="font-size:13px;line-height:1.7;margin-bottom:12px">
+      ${t('keeper.desc')}
+    </p>
+    <div class="proto-grid" id="keeperStateGrid">
+      <span class="muted">${t('ov.loading')}</span>
+    </div>
+    <div class="note warning mt-3" style="font-size:12.5px">
+      ${t('keeper.costNote')}
+    </div>
+    <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="primary" id="keeperStart">${t('keeper.start')}</button>
+      <button class="ghost" id="keeperStop">${t('keeper.stop')}</button>
+    </div>
+    <div class="muted" id="keeperHint" style="font-size:12.5px;margin-top:10px"></div>`;
+  host.appendChild(card);
+
+  const grid = card.querySelector('#keeperStateGrid');
+  const hint = card.querySelector('#keeperHint');
+
+  const STATE_TXT = {
+    stopped: t('keeper.stopped'), starting: t('keeper.starting'),
+    ready: t('keeper.running'), failed: t('keeper.failed'),
+  };
+
+  function render(st) {
+    st = st || {};
+    const k = st.keeper || 'stopped';
+    grid.innerHTML =
+      `<div class="proto-item"><span class="pk">${t('keeper.status')}</span>` +
+      `<span class="pv" style="color:${
+        k === 'ready' ? 'var(--ok,#a3be8c)' :
+        k === 'failed' ? 'var(--danger,#bf616a)' : 'inherit'}">${
+        STATE_TXT[k] || k}</span></div>` +
+      `<div class="proto-item"><span class="pk">${t('keeper.account')}</span>` +
+      `<span class="pv mono" style="font-size:12px">${S.addr || '—'}</span></div>`;
+
+    const sb = card.querySelector('#keeperStart');
+    const tb = card.querySelector('#keeperStop');
+    if (sb) sb.disabled = (k === 'ready' || k === 'starting');
+    if (tb) tb.disabled = (k === 'stopped');
+
+    // 未解锁时提示
+    if (!S.addr && sb) { sb.disabled = true; hint.textContent = t('keeper.needUnlock'); }
+  }
+
+  window.api.localNodeState().then(render).catch(() => render({}));
+  if (window.__keeperUnsub) { try { window.__keeperUnsub(); } catch (e) {} }
+  window.__keeperUnsub = window.api.onLocalNodeState(render);
+
+  card.querySelector('#keeperStart').onclick = async () => {
+    if (!S.addr) { hint.textContent = t('keeper.needUnlock'); return; }
+    hint.textContent = t('keeper.starting');
+    try {
+      const r = await window.api.startKeeper({
+        contract: S.cfg.contract,
+        interval: 1800,     // 30 分钟一轮
+        period: 3000,       // 与服务器一致
+      });
+      if (r && r.ok) {
+        hint.textContent = t('keeper.started');
+      } else {
+        hint.textContent = t('keeper.err') + (r && r.error || '');
+      }
+    } catch (e) {
+      hint.textContent = t('keeper.err') + (e.message || e);
+    }
+  };
+
+  card.querySelector('#keeperStop').onclick = async () => {
+    try {
+      await window.api.stopKeeper();
+      hint.textContent = t('keeper.stopped');
+    } catch (e) {
+      hint.textContent = t('keeper.err') + (e.message || e);
+    }
+  };
+}
+
 function renderLocalNodePanel(host) {
   const card = document.createElement('div');
   card.className = 'card';

@@ -629,6 +629,41 @@ handle('localnode:stop', async () => {
   return await localNode.stop();
 });
 
+/**
+ * 启动 keeper（2026-12-09）。
+ *
+ * 用主钱包的余额和私钥：续租的 gas 从主钱包出，报酬也回到主钱包。
+ * 私钥只经环境变量交给子进程，不进 argv、不落盘。
+ *
+ * ⚠ 用户必须明确点击才启动 —— 续租会持续花费 HAC。
+ */
+handle('localnode:startKeeper', async (_e, opts) => {
+  const o = opts || {};
+  if (!sessionKeyHex) {
+    return { ok: false, error: '钱包未解锁，请先解锁主钱包' };
+  }
+  const mgr = ensureLocalNode();
+  try {
+    await mgr.startKeeper({
+      hexKey: sessionKeyHex,
+      mainAddr: sessionAddr,
+      contract: o.contract || contractOfCfg(),
+      interval: o.interval || 1800,
+      period: o.period || 3000,
+      vault: o.vault || '',
+    });
+    return { ok: true, keeper: mgr.getState().keeper };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+});
+
+handle('localnode:stopKeeper', async () => {
+  const mgr = ensureLocalNode();
+  mgr.stopKeeper();
+  return { ok: true, keeper: mgr.getState().keeper };
+});
+
 /** 目录信息：让用户知道链数据在哪、占了多大（排查磁盘占用的入口）。 */
 handle('localnode:info', () => {
   const mgr = ensureLocalNode();

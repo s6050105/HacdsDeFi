@@ -67,4 +67,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   nodeVersionInfo: () => ipcRenderer.invoke('localnode:nodeVersion'),
   checkNodeUpdate: () => ipcRenderer.invoke('localnode:checkUpdate'),
+  startKeeper: (opts) => ipcRenderer.invoke('localnode:startKeeper', opts),
+  stopKeeper: () => ipcRenderer.invoke('localnode:stopKeeper'),
 });
