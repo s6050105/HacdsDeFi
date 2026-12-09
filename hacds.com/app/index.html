@@ -315,6 +315,11 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-hd" data-i18n="fund.hacTitle"></div>
+          <!-- 合约内 HAC 余额（2026-12-09）：投入/取出之前先让用户看到手头有多少 -->
+          <div class="info-row" style="margin-bottom:12px">
+            <span data-i18n="fund.hacBalance"></span>
+            <span class="mono" id="fundHacBal">—</span>
+          </div>
           <label class="field-label" data-i18n="fund.hacIn"></label>
           <input class="field-input mono" id="fundHacIn" type="text" placeholder="0.0" inputmode="decimal">
           <button class="btn btn-primary mt-3" id="btnFundHacIn" style="width:100%" data-i18n="fund.doHacIn"></button>
@@ -326,6 +331,11 @@
 
         <div class="card">
           <div class="card-hd" data-i18n="fund.dsTitle"></div>
+          <!-- 合约内 hacds 配额（2026-12-09）：同上，先看余额再操作 -->
+          <div class="info-row" style="margin-bottom:12px">
+            <span data-i18n="fund.dsBalance"></span>
+            <span class="mono" id="fundDsBal">—</span>
+          </div>
           <label class="field-label" data-i18n="fund.dsIn"></label>
           <input class="field-input mono" id="fundDsIn" type="text" placeholder="0" inputmode="decimal">
           <button class="btn btn-primary mt-3" id="btnFundDsIn" style="width:100%" data-i18n="fund.doDsIn"></button>

@@ -238,6 +238,21 @@
       $('#balDs').textContent = us.due != null ? TX.atomsToDisplay(us.due) : '—';
       $('#balHacd').textContent = ov.hacdCount;
 
+      // 资金页的「合约内余额」（2026-12-09 用户反馈：投入/取出之前看不到手头有多少）
+      //   fundHacBal ← balance_hac（合约内 HAC 积分，zhu）
+      //   fundDsBal  ← balance_ds （合约内 hacds 配额 due，个数）
+      // 两个元素可能不存在（老缓存页面），用可选链保护。
+      const fhb = $('#fundHacBal');
+      if (fhb) {
+        fhb.textContent = (us.hacBal != null && us.hacBal !== '')
+          ? API.fmt(Number(us.hacBal) / 1e8, 4) + ' HAC'
+          : '—';
+      }
+      const fdb = $('#fundDsBal');
+      if (fdb) {
+        fdb.textContent = us.due != null ? TX.atomsToDisplay(us.due) + ' hacds' : '—';
+      }
+
       // 协议状态
       const p = pr;
       if (p.ammHac != null) $('#pHac').textContent = API.fmt(Number(p.ammHac) / 1e8, 4);
@@ -1181,6 +1196,9 @@
 
       const res = await TX.transfer(cfg.sub, req);
       await sendTx(res, cfg.label);
+      // 交易进 mempool 后余额会变（出块前是待确认状态）。
+      // 延迟刷新一次，让「合约内余额」不用手动刷新也能跟上。
+      setTimeout(() => { refreshAll().catch(() => {}); }, 3000);
     } catch (e) {
       log(t('fund.fail') + errMsg(e), 'err');
     } finally {
