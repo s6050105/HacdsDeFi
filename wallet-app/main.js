@@ -13,8 +13,18 @@ const fee = require('./fee');
 const errs = require('./contract-errors');
 const hacd = require('./hacd-transfer.js');
 const { HacdsIndexer } = require('./indexer');
+const { LocalNodeManager } = require('./localnode');
+const { NodeUpdater } = require('./updatecheck');
 
 let win = null;
+let nodeUpdater = null;
+
+// ---- 本地全节点管理器（2026-12-09）----
+//
+// 全本地模式：所有服务（节点/索引器/构建/keeper）由主进程拉起，
+// 只监听 127.0.0.1。详见 localnode.js 头部的设计说明。
+// 默认**不自动启动** —— 由渲染层根据用户配置决定，避免每次开钱包都同步链数据。
+let localNode = null;
 
 // 用固定的 ASCII 目录存放配置与钱包，避免中文产品名带来的路径编码问题，
 // 也让备份位置可预测：%APPDATA%\HacdsDeFiConsole\
@@ -557,6 +567,89 @@ function sanitizeCfg(cfg) {
   }
   return out;
 }
+
+// ---- 全节点自更新（2026-12-09）----
+//
+// 安装包自带一份可用的节点（连不上 GitHub 也能跑），
+// 启动时后台比对官网 manifest，有新版就下载，下次启动生效。
+function ensureUpdater() {
+  if (nodeUpdater) return nodeUpdater;
+  nodeUpdater = new NodeUpdater({
+    binDir: binDir(),
+    stateDir: app.getPath('userData'),
+    log: (line) => { try { win && win.webContents.send('localnode:log', line); } catch (e) {} },
+  });
+  return nodeUpdater;
+}
+
+handle('localnode:nodeVersion', () => ensureUpdater().info());
+
+handle('localnode:checkUpdate', async () => {
+  const u = ensureUpdater();
+  const r = await u.check({ minIntervalMs: 0 });   // 手动检查，忽略节流
+  return { result: r, info: u.info() };
+});
+
+// ---- 本地全节点 IPC（2026-12-09）----
+
+/** 创建/复用管理器。resourceRoot：打包后是 resources，开发时是 wallet-app。 */
+function ensureLocalNode() {
+  if (localNode) return localNode;
+  localNode = new LocalNodeManager({
+    resourceRoot: app.isPackaged ? process.resourcesPath : __dirname,
+    userDataDir: app.getPath('userData'),
+    log: (line) => { try { win && win.webContents.send('localnode:log', line); } catch (e) {} },
+    onState: (st) => { try { win && win.webContents.send('localnode:state', st); } catch (e) {} },
+  });
+  return localNode;
+}
+
+/** 读取当前配置里的合约地址（本地服务需要）。 */
+function contractOfCfg() {
+  try {
+    const c = loadCfg();
+    return (c && c.contract) || '';
+  } catch (e) { return ''; }
+}
+
+handle('localnode:state', () => (localNode ? localNode.getState() : { enabled: false }));
+
+handle('localnode:start', async (_e, opts) => {
+  const o = opts || {};
+  const mgr = ensureLocalNode();
+  const st = await mgr.start({
+    contract: o.contract || contractOfCfg(),
+    keeper: o.keeper || null,
+  });
+  return st;
+});
+
+handle('localnode:stop', async () => {
+  if (!localNode) return { enabled: false };
+  return await localNode.stop();
+});
+
+/** 目录信息：让用户知道链数据在哪、占了多大（排查磁盘占用的入口）。 */
+handle('localnode:info', () => {
+  const mgr = ensureLocalNode();
+  let sizeBytes = 0;
+  try {
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else { try { sizeBytes += fs.statSync(p).size; } catch (err) {} }
+      }
+    };
+    if (fs.existsSync(mgr.dataDir)) walk(mgr.dataDir);
+  } catch (e) { /* 忽略 */ }
+  return {
+    dataDir: mgr.dataDir,
+    iniPath: mgr.iniPath,
+    sizeBytes,
+    sizeHuman: (sizeBytes / 1024 / 1024 / 1024).toFixed(2) + ' GB',
+  };
+});
 
 handle('cfg:save', (_e, cfg) => {
   const clean = sanitizeCfg(cfg);
@@ -1569,10 +1662,43 @@ function createWindow() {
 app.whenReady().then(() => {
   // 自检模式：HACDS_SELFTEST=1 时不弹窗，跑一次内部链路后退出（排障 / 打包验证用）。
   if (process.env.HACDS_SELFTEST === '1') return runSelfTest();
+
+  // ① 先把上次下载好的节点落地（必须在任何进程拉起之前）
+  try {
+    const r = ensureUpdater().applyPending();
+    if (r && r.applied) console.log('[update] 节点已更新到 ' + r.version);
+  } catch (e) { console.warn('[update] applyPending 失败:', e.message); }
+
   createWindow();
+
+  // ② 后台检查更新（不阻塞窗口显示，失败静默）
+  setTimeout(() => {
+    ensureUpdater().check().catch((e) => console.warn('[update] 检查失败:', e.message));
+  }, 5000);
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+
+// ---- 退出时收掉所有本地服务 ----
+//
+// ⚠ 这里用同步版本：Electron 的 before-quit 不能 await，
+//   异步清理很可能来不及执行就被系统强杀，留下孤儿进程占着 8082/8124/8125。
+//   用户下次开钱包会「端口被占用」而启动失败。
+app.on('before-quit', () => {
+  if (localNode) {
+    try { localNode.stopSync(); } catch (e) { /* 忽略 */ }
+  }
+});
+
+// 兜底：进程被 Ctrl+C / 任务管理器结束时也要清理。
+// （SIGKILL 无法捕获，那种情况只能靠下次启动时检测端口占用并提示。）
+process.on('exit', () => {
+  if (localNode) {
+    try { localNode.stopSync(); } catch (e) { /* 忽略 */ }
+  }
+});
+process.on('SIGINT', () => { process.exit(0); });
+process.on('SIGTERM', () => { process.exit(0); });
 
 async function runSelfTest() {
   const lines = [];

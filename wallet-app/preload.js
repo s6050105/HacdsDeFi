@@ -49,4 +49,22 @@ contextBridge.exposeInMainWorld('api', {
   httpGet: (req) => ipcRenderer.invoke('http:get', req),
   loadCfg: () => ipcRenderer.invoke('cfg:load'),
   saveCfg: (cfg) => ipcRenderer.invoke('cfg:save', cfg),
+
+  // ---- 本地全节点（2026-12-09）----
+  localNodeState: () => ipcRenderer.invoke('localnode:state'),
+  localNodeStart: (opts) => ipcRenderer.invoke('localnode:start', opts),
+  localNodeStop: () => ipcRenderer.invoke('localnode:stop'),
+  localNodeInfo: () => ipcRenderer.invoke('localnode:info'),
+  onLocalNodeState: (cb) => {
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('localnode:state', h);
+    return () => ipcRenderer.removeListener('localnode:state', h);
+  },
+  onLocalNodeLog: (cb) => {
+    const h = (_e, line) => cb(line);
+    ipcRenderer.on('localnode:log', h);
+    return () => ipcRenderer.removeListener('localnode:log', h);
+  },
+  nodeVersionInfo: () => ipcRenderer.invoke('localnode:nodeVersion'),
+  checkNodeUpdate: () => ipcRenderer.invoke('localnode:checkUpdate'),
 });

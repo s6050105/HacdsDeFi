@@ -2931,6 +2931,7 @@ function renderToolsPanel(host) {
     { id: 'query',    labelKey: 'tools.query' },
     { id: 'ops',      labelKey: 'tools.ops' },
     { id: 'rent',     labelKey: 'tools.rent' },
+    { id: 'local',    labelKey: 'tools.local' },
     { id: 'advanced', labelKey: 'tools.advanced' },
   ];
   if (!GROUPS.some(g => g.id === S.toolsGroup)) S.toolsGroup = 'query';
@@ -2951,6 +2952,7 @@ function renderToolsPanel(host) {
   if (g === 'query') { renderQueryPanel(host); return; }
   if (g === 'advanced') { renderComboPanel(host); renderOfflinePanel(host); return; }
   if (g === 'rent') { renderRentPanel(host); return; }
+  if (g === 'local') { renderLocalNodePanel(host); return; }
 
   // ---- ops：金库清扫 + 清算监控 ----
   const TREASURY = '1FbwjELGMmaomNQq3ZZ6hdgQ17GRGwzAzK';
@@ -3006,6 +3008,147 @@ function rentHealthHtml(h) {
     ? `· 已过期 ${Math.abs(d).toFixed(0)} 天`
     : `· 剩余约 ${d.toFixed(0)} 天`;
   return ` <span style="font-size:12px;color:${color}">${txt}</span>`;
+}
+
+/**
+ * 本地全节点面板（2026-12-09）。
+ *
+ * 一键把 fullnode / 索引器 / 构建服务 / keeper 全部拉起来，只监听 127.0.0.1。
+ * 用户不需要懂这些是什么 —— 面板只说三件事：
+ *   1. 现在是什么状态（同步中 / 就绪 / 未启动）
+ *   2. 链数据存在哪、占多大
+ *   3. 节点版本，以及能不能更新
+ */
+function renderLocalNodePanel(host) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <h3>${t('local.title')}</h3>
+    <p class="muted" style="font-size:13px;line-height:1.7;margin-bottom:12px">
+      ${t('local.desc')}
+    </p>
+    <div class="proto-grid" id="localStateGrid">
+      <span class="muted">${t('ov.loading')}</span>
+    </div>
+    <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="primary" id="localStart">${t('local.start')}</button>
+      <button class="ghost" id="localStop">${t('local.stop')}</button>
+      <button class="ghost" id="localCheckUpd">${t('local.checkUpdate')}</button>
+    </div>
+    <div class="muted" id="localHint" style="font-size:12.5px;margin-top:10px"></div>
+    <div class="muted" id="localLog" style="font-size:12px;margin-top:10px;
+         max-height:160px;overflow:auto;font-family:var(--mono);
+         background:var(--bg-elev);padding:8px;border-radius:6px"></div>`;
+  host.appendChild(card);
+
+  const grid = card.querySelector('#localStateGrid');
+  const hint = card.querySelector('#localHint');
+  const logBox = card.querySelector('#localLog');
+
+  const STATE_TXT = {
+    stopped: '未启动', starting: '启动中…', syncing: '同步中',
+    ready: '就绪', failed: '失败',
+  };
+  const STATE_COLOR = {
+    stopped: 'var(--text-faint)', starting: 'var(--warn,#d08770)',
+    syncing: 'var(--warn,#d08770)', ready: 'var(--ok,#a3be8c)',
+    failed: 'var(--danger,#bf616a)',
+  };
+
+  function render(st) {
+    st = st || {};
+    const row = (k, v, color) =>
+      `<div class="proto-item"><span class="pk">${k}</span>` +
+      `<span class="pv" style="color:${color || 'inherit'}">${v}</span></div>`;
+    grid.innerHTML = [
+      row(t('local.node'), STATE_TXT[st.node] || st.node || '—', STATE_COLOR[st.node]),
+      row(t('local.height'), st.height != null ? String(st.height) : '—'),
+      row(t('local.indexer'), STATE_TXT[st.indexer] || st.indexer || '—', STATE_COLOR[st.indexer]),
+      row(t('local.build'), STATE_TXT[st.build] || st.build || '—', STATE_COLOR[st.build]),
+      row(t('local.keeper'), STATE_TXT[st.keeper] || st.keeper || '—', STATE_COLOR[st.keeper]),
+    ].join('');
+
+    const startBtn = card.querySelector('#localStart');
+    const stopBtn = card.querySelector('#localStop');
+    if (startBtn) startBtn.disabled = !!st.enabled;
+    if (stopBtn) stopBtn.disabled = !st.enabled;
+
+    if (st.node === 'syncing') {
+      hint.textContent = t('local.syncingHint');
+    } else if (st.error) {
+      hint.textContent = t('local.err') + st.error;
+    } else {
+      hint.textContent = '';
+    }
+  }
+
+  function appendLog(line) {
+    if (!logBox) return;
+    const div = document.createElement('div');
+    div.textContent = line;
+    logBox.appendChild(div);
+    // 只保留最后 200 行，避免无限增长拖慢渲染
+    while (logBox.childNodes.length > 200) logBox.removeChild(logBox.firstChild);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  // 初始状态
+  window.api.localNodeState().then(render).catch(() => render({}));
+  window.api.localNodeInfo().then((info) => {
+    if (info && info.dataDir) {
+      hint.textContent = t('local.dataDir') + info.dataDir + '  (' + info.sizeHuman + ')';
+    }
+  }).catch(() => {});
+
+  // 订阅状态与日志（返回的取消函数在面板销毁时没有钩子，这里只做一次性绑定；
+  // 重复进入面板会重复绑定，所以先把旧监听清掉）
+  if (window.__localNodeUnsub) {
+    try { window.__localNodeUnsub(); } catch (e) { /* 忽略 */ }
+  }
+  const offState = window.api.onLocalNodeState(render);
+  const offLog = window.api.onLocalNodeLog(appendLog);
+  window.__localNodeUnsub = () => { offState && offState(); offLog && offLog(); };
+
+  card.querySelector('#localStart').onclick = async () => {
+    hint.textContent = t('local.starting');
+    try {
+      const st = await window.api.localNodeStart({
+        contract: S.cfg.contract,
+      });
+      render(st);
+      if (st && st.error) hint.textContent = t('local.err') + st.error;
+    } catch (e) {
+      hint.textContent = t('local.err') + (e.message || e);
+    }
+  };
+
+  card.querySelector('#localStop').onclick = async () => {
+    try {
+      const st = await window.api.localNodeStop();
+      render(st);
+      hint.textContent = t('local.stopped');
+    } catch (e) {
+      hint.textContent = t('local.err') + (e.message || e);
+    }
+  };
+
+  card.querySelector('#localCheckUpd').onclick = async () => {
+    hint.textContent = t('local.checking');
+    try {
+      const r = await window.api.checkNodeUpdate();
+      const info = r && r.info || {};
+      const res = r && r.result || {};
+      if (res.upToDate) {
+        hint.textContent = t('local.upToDate', { v: info.currentVersion || '?' });
+      } else if (res.downloaded) {
+        hint.textContent = t('local.downloaded', { v: res.version });
+      } else {
+        hint.textContent = t('local.checkFail') + (res.reason || '');
+      }
+    } catch (e) {
+      hint.textContent = t('local.err') + (e.message || e);
+    }
+  };
 }
 
 function renderRentPanel(host) {

@@ -23,6 +23,8 @@
       "fee.js",
       "contract-errors.js",
       "indexer.js",
+      "updatecheck.js",
+      "localnode.js",
       "keccak.js",
       "hacd-transfer.js",
       "vendor/**/*",
