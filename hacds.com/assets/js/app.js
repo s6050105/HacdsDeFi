@@ -640,7 +640,16 @@
       spot = hac / ds;
     }
 
-    out.value = got.toFixed(8);
+    /* ⚠ 输出量的精度必须跟着**资产本身**走（2026-12-12 修）。
+       hacds 是 decimal=0 的整数资产；HAC 才有 8 位小数。
+       原来两个方向都写 got.toFixed(8)，HAC→hacds 时就显示成
+       「5672987989.34339619」—— 一个根本不可能存在的数量，
+       用户看到会以为哪里算错了。
+       同一段代码下面（swapMinOut）早就按方向分了整数/小数，
+       这里却漏了。 */
+    out.value = S.swapDir === 0
+      ? String(Math.floor(got))            // hacds：整数，向下取整（不能给出拿不到的量）
+      : got.toFixed(8);                    // HAC：8 位小数
 
     const execPrice = amt > 0 ? got / amt : 0;
     const imp = amt > 0 ? Math.abs(execPrice / spot - 1) * 100 : 0;
@@ -649,7 +658,9 @@
       (S.swapDir === 0 ? ' hacds/HAC' : ' HAC/hacds');
     impact.textContent = imp.toFixed(3) + '%';
     impact.style.color = imp > 5 ? 'var(--red)' : imp > 1 ? 'var(--amber)' : 'var(--text)';
-    minEl.textContent = got.toFixed(6);
+    minEl.textContent = S.swapDir === 0
+      ? String(Math.floor(got * 0.995))
+      : got.toFixed(8);
 
     // 滑点保护默认值必须与**输入方向**同量纲，且不带小数：
     //   HAC → hacds：min_out 是 hacds（decimal 0），displayToAtoms 只收纯整数
