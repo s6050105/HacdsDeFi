@@ -1002,8 +1002,37 @@
     if (!a || Number(a) <= 0) return log(t('err.needRepayAmt'), 'warn');
     S.busy = true;
     try {
+      /* ⚠ 还款扣的是**合约内 HAC 积分**，不是钱包余额（2026-12-12）。
+         合约里：
+             var bal = self.ld_bal(main, 0)        // bal:hac 积分
+             if bal < pay_nom { return 11 }
+         而网页版的构建服务只生成单个 loan_repay 调用，不会自动补前置的
+         TransferHacTo —— 所以合约积分为 0 时点还款，交易必然失败，
+         用户只会看到一个干巴巴的错误码 11。
+
+         这里先查一次积分，不够就明确提示去「资金」页充值。 */
+      const need = TX.hacToZhu(a);
+      let balHac = 0n;
+      try {
+        const v = await API.callView('balance_hac', S.addr + ':address', S.addr);
+        if (v != null) balHac = BigInt(String(v));
+      } catch (e) { /* 查不到就放行，交给链上报错 */ }
+
+      if (balHac > 0n && balHac < BigInt(need)) {
+        const short = Number(need - balHac) / 1e8;
+        return log(
+          t('err.repayNeedDeposit')
+            .replace('{have}', API.fmt(Number(balHac) / 1e8, 4))
+            .replace('{need}', API.fmt(Number(need) / 1e8, 4))
+            .replace('{short}', API.fmt(short, 4)),
+          'warn');
+      }
+      if (balHac === 0n) {
+        return log(t('err.repayNoPoints'), 'warn');
+      }
+
       log(t('log.buildingRepay'));
-      const res = await TX.repay(S.addr, TX.hacToZhu(a));
+      const res = await TX.repay(S.addr, need);
       await sendTx(res, t('act.repay'));
     } catch (e) {
       log(errMsg(e), 'err');

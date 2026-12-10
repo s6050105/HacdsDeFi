@@ -267,7 +267,11 @@
           <button class="btn btn-primary mt-4" id="btnBorrow" style="width:100%" data-i18n="app.borrow"></button>
           <label class="field-label mt-5" data-i18n="app.repayAmount"></label>
           <input class="field-input mono" id="repayAmt" type="text" placeholder="0.0" inputmode="decimal">
-          <button class="btn btn-ghost mt-4" id="btnRepay" style="width:100%" data-i18n="app.repay"></button>
+          <!-- 还款扣的是合约内积分，不是钱包余额（2026-12-12）——
+               网页版的构建服务只出单动作，不会自动补前置的 TransferHacTo，
+               所以积分不够时点还款必然失败。这里提前说清楚。 -->
+          <p class="hint mt-2" style="font-size:12px;line-height:1.7" data-i18n="loan.repayHint"></p>
+          <button class="btn btn-ghost mt-2" id="btnRepay" style="width:100%" data-i18n="app.repay"></button>
         </div>
 
         <div class="card">
