@@ -341,19 +341,29 @@
       if (p.lpTotal != null) $('#pLp').textContent = API.fmtBig(p.lpTotal);
       if (p.utilization != null) $('#pUtil').textContent = API.fmtBps(p.utilization, 1);
       if (p.coverage != null) $('#pCov').textContent = API.fmtBps(p.coverage, 1);
-      if (p.poolPrice != null && Number(p.poolPrice) > 0) {
-        // ⚠ 2026-11-20：不要用合约 pool_price() 的返回值（整数除法会把 2.5 截成 2，
-        //   小比值直接变 0）。用两个储备自己算。
-        const ph = Number(p.poolHac) || 0;
-        const pd = Number(p.poolDs) || 0;
-        const price = pd > 0 ? (ph / 1e8) / pd : 0;
-        $('#pPrice').textContent = price > 0
-          ? (price < 1e-6 ? price.toExponential(4) : price.toFixed(8))
-          : '—';
+      /* 池价（2026-12-12 修）。
+         ⚠ 不要用合约 pool_price() 的返回值 —— 合约里是整数除法，
+           池价 1.7e-8 这种小比值直接被截成 0 或 1。用两个储备自己算。
+
+         ⚠ 字段名是 ammHac / ammDs（PROTO_VIEWS 里的 key），
+           原代码写的 poolHac / poolDs 根本不存在 → 两个都是 0
+           → 价格恒为 0 → 界面永远显示「—」。这是个存在很久的 bug。 */
+      const ph = Number(p.ammHac);
+      const pd = Number(p.ammDs);
+      if (isFinite(ph) && isFinite(pd) && ph > 0 && pd > 0) {
+        const price = (ph / 1e8) / pd;       // HAC / hacds
+        $('#pPrice').textContent = price < 1e-6
+          ? price.toExponential(4)
+          : price.toFixed(8);
+      } else {
+        $('#pPrice').textContent = '—';
       }
 
       // 储备覆盖率（索引器 /backing）——独立刷新，失败不影响主面板
       refreshBacking();
+
+      // hacds 流通三件套 —— 独立刷新，失败只留「—」
+      refreshCirculation();
 
       // 用户仓位
       renderUserPosition();
@@ -608,6 +618,30 @@
       await sendTx(res, t('vault.claimOk', { hac }));
       await refreshVault(true);
     } catch (e) { log(t('vault.claimFailed') + errMsg(e), 'err'); }
+  }
+
+  /**
+   * hacds 流通三件套（2026-12-12）。
+   *
+   * 池里那 2393 亿 hacds 容易被误当成全部流通量，这三项把账摊开：
+   * 实际流通 / 已存入 HACD 兑换总量 / 已回收销毁。
+   * 独立刷新 —— 失败只让这几格留「—」，不影响主面板。
+   */
+  async function refreshCirculation() {
+    const circEl = $('#circDs');
+    const mintEl = $('#mintedDs');
+    const burnEl = $('#burnedDs');
+    if (!circEl && !mintEl && !burnEl) return;
+    try {
+      const c = await API.circulationDs(S.addr || undefined);
+      if (mintEl) mintEl.textContent = API.fmtDs(c.mintedDs) + ' hacds';
+      if (burnEl) burnEl.textContent = API.fmtDs(c.burnedDs) + ' hacds';
+      if (circEl) {
+        circEl.textContent = c.circDs != null ? API.fmtDs(c.circDs) + ' hacds' : '—';
+      }
+    } catch (e) {
+      [circEl, mintEl, burnEl].forEach(el => { if (el) el.textContent = '—'; });
+    }
   }
 
   async function refreshBacking() {

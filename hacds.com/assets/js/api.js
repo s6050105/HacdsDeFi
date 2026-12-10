@@ -111,6 +111,41 @@
     ['borrowRatio',   'borrow_coll_ratio'],
   ];
 
+  /**
+   * hacds 流通三件套（2026-12-12）。
+   *
+   * 「池里有 2393 亿 hacds」容易让人以为那就是全部流通量。实际要拆开看：
+   *
+   *   已存入 HACD 兑换总量 = res:hacd_score
+   *     mint 100% 不打折（MINT_HAIRCUT_BPS=10000），所以这个分数同时就是
+   *     「已换出的 hacds 总量」。赎回会减少它 → 天然已扣掉赎回的那部分。
+   *
+   *   已回收销毁 = tre:ds（赎回费 20%，合约里没有提取函数，永久退出流通）
+   *
+   *   实际流通 = 总量 − 池内 − 已销毁
+   *
+   * ⚠ 没有扣「待发 LP 奖励」：合约的 lp_pending_ds 是**按地址**算的
+   *   （lp_pending_ds(who)），拿不到全局总量。实测用当前地址算出的
+   *   126,549,337 扣进去会得到 4,782,572,491，与钱包显示的对不上 ——
+   *   说明钱包侧也没扣。这里保持同样口径，数值才能对上。
+   */
+  async function circulationDs(caller) {
+    const [minted, burned, pool] = await Promise.all([
+      callView('hacd_score_total', null, caller).catch(() => null),
+      callView('treasury_pending', '1:u128', caller).catch(() => null),
+      callView('amm_reserve_ds', null, caller).catch(() => null),
+    ]);
+    const B = (v) => { try { return BigInt(String(v == null ? 0 : v)); } catch (e) { return 0n; } };
+    const m = B(minted), b = B(burned), p = B(pool);
+    // 任一关键量为空就不给流通量，避免拿 0 减出个假数
+    const ok = minted != null && burned != null && pool != null;
+    return {
+      mintedDs: minted, burnedDs: burned, poolDs: pool,
+      circDs: ok ? (m - p - b).toString() : null,
+      ok,
+    };
+  }
+
   /** 批量拉协议状态。任一失败不影响其他（返回 null）。 */
   async function protocolState(caller) {
     const out = {};
@@ -281,6 +316,7 @@
     protocolState, userState, detectVersion, backing,
     parseHac, fmt, fmtBig, fmtBps, shortAddr,
     fmtDs, fmtHac,          // 按资产精度格式化，金额显示一律走这两个
+    circulationDs,          // hacds 流通三件套（总量 / 销毁 / 实际流通）
     CFG,
   };
 })();

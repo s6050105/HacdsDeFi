@@ -536,3 +536,23 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
 @media (max-width: 520px) {
   .home-quick { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* hacds 流通三件套（2026-12-12） */
+.circ-rows { display: flex; flex-direction: column; }
+.circ-row {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: var(--sp-4); padding: var(--sp-3) var(--sp-2);
+}
+.circ-row + .circ-row { border-top: 1px solid var(--border); }
+.circ-k { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--text-dim); }
+.circ-note { font-size: var(--fs-xs); color: var(--text-faint); }
+.circ-v { font-size: var(--fs-md); font-weight: 600; color: var(--text); white-space: nowrap; }
+.circ-hl .circ-k { color: var(--text); font-weight: 600; }
+.circ-hl .circ-v { color: var(--green); font-size: var(--fs-lg); }
+/* 销毁用红色 —— 这部分永久退出流通，和「池子里能再流动的」性质不同 */
+.circ-burn { color: var(--red); }
+
+@media (max-width: 520px) {
+  .circ-row { flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+  .circ-v { font-size: var(--fs-sm); }
+}

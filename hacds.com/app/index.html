@@ -6,9 +6,9 @@
 <title>App — hacds</title>
 <meta name="description" content="hacds DeFi 控制台：兑换、流动性、借贷、HACD 赎回。">
 <link rel="icon" href="/assets/img/hacds_icon_32.png">
-<link rel="stylesheet" href="/assets/css/design-tokens.css?v=1796861299">
-<link rel="stylesheet" href="/assets/css/main.css?v=1796861299">
-<link rel="stylesheet" href="/assets/css/app.css?v=1796861299">
+<link rel="stylesheet" href="/assets/css/design-tokens.css?v=1796862175">
+<link rel="stylesheet" href="/assets/css/main.css?v=1796862175">
+<link rel="stylesheet" href="/assets/css/app.css?v=1796862175">
 </head>
 <body>
 
@@ -78,6 +78,21 @@
 
     <!-- 协议状态 -->
     <div class="proto-strip" id="protoStrip">
+      <!-- hacds 流通三件套放在最前面（2026-12-12 用户要求）。
+           池里那 2393 亿 hacds 容易被误当成全部流通量，先讲清楚账再谈池价。 -->
+      <div class="proto-item proto-item-hl" title="总量 − 池内 − 已销毁">
+        <span class="pk" data-i18n="circ.circulating"></span>
+        <span class="pv circ-v" id="circDs">—</span>
+      </div>
+      <div class="proto-item">
+        <span class="pk" data-i18n="circ.minted"></span>
+        <span class="pv" id="mintedDs">—</span>
+      </div>
+      <div class="proto-item">
+        <span class="pk" data-i18n="circ.burned"></span>
+        <span class="pv circ-burn" id="burnedDs">—</span>
+      </div>
+
       <div class="proto-item"><span class="pk" data-i18n="app.poolPrice"></span><span class="pv" id="pPrice">—</span></div>
       <div class="proto-item"><span class="pk" data-i18n="app.poolHac"></span><span class="pv" id="pHac">—</span></div>
       <div class="proto-item"><span class="pk" data-i18n="app.poolDs"></span><span class="pv" id="pDs">—</span></div>
@@ -511,15 +526,15 @@
   </div>
 </main>
 
-<script src="/assets/js/config.js?v=1796861299"></script>
-<script src="/assets/js/i18n.js?v=1796861299"></script>
-<script src="/assets/js/diamondsvgimg.js?v=1796861299"></script>
-<script src="/assets/js/diamond-score.js?v=1796861299"></script>
-<script src="/assets/js/api.js?v=1796861299"></script>
-<script src="/assets/js/hacd-ui.js?v=1796861299"></script>
-<script src="/assets/js/wallet.js?v=1796861299"></script>
-<script src="/assets/js/txbuild.js?v=1796861299"></script>
-<script src="/assets/js/txhistory.js?v=1796861299"></script>
-<script src="/assets/js/app.js?v=1796861299"></script>
+<script src="/assets/js/config.js?v=1796862175"></script>
+<script src="/assets/js/i18n.js?v=1796862175"></script>
+<script src="/assets/js/diamondsvgimg.js?v=1796862175"></script>
+<script src="/assets/js/diamond-score.js?v=1796862175"></script>
+<script src="/assets/js/api.js?v=1796862175"></script>
+<script src="/assets/js/hacd-ui.js?v=1796862175"></script>
+<script src="/assets/js/wallet.js?v=1796862175"></script>
+<script src="/assets/js/txbuild.js?v=1796862175"></script>
+<script src="/assets/js/txhistory.js?v=1796862175"></script>
+<script src="/assets/js/app.js?v=1796862175"></script>
 </body>
 </html>

@@ -147,6 +147,25 @@ EOF
 n=$(find "$OUT/public" -type f | wc -l | tr -d ' ')
 echo "已摊 $n 个文件（缺失 $missing）"
 
+# ---- 自动版本戳（2026-12-12）----
+#
+# 背景：index.html 里每处 /assets/js/x.js?v=<数字> 是缓存破坏标记。
+# 改了 js 却忘了改这个数字，浏览器就用缓存里的旧文件 ——
+# 实测踩过：i18n.js 明明更新了，页面上还是显示 circ.title 这种原始键名。
+#
+# 现在每次构建按**内容哈希**自动重写，改了就变、没改就复用缓存：
+#   版本号 = 所有 assets/js/*.js 与 assets/css/*.css 的内容 md5 前 8 位
+HASH=$(cd "$OUT/public" && find assets/js assets/css -type f \
+         \( -name '*.js' -o -name '*.css' \) -print0 \
+       | sort -z | xargs -0 cat | md5sum | cut -c1-8)
+VER=$((16#$HASH))
+for f in "$OUT/public/index.html" "$OUT/public/app/index.html" \
+         "$OUT/public/docs/index.html" "$OUT/public/whitepaper/index.html"; do
+  [ -f "$f" ] || continue
+  sed -i -E "s/\?v=[0-9]+/?v=$VER/g" "$f"
+done
+echo "✔ 已注入版本戳 v=$VER（内容哈希 $HASH）"
+
 # 自检：不该出现的文件
 for bad in worker README.md 部署指南.md 前端约定.md wrangler.jsonc .assetsignore worker.js; do
   if [ -e "$OUT/public/$bad" ]; then
