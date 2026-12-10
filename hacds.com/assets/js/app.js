@@ -394,6 +394,9 @@
       // hacds 流通三件套 —— 独立刷新，失败只留「—」
       refreshCirculation();
 
+      // 价格熔断提示（借不了款时告诉用户为什么）
+      renderLoanPaused(p);
+
       // 用户仓位
       renderUserPosition();
       updateSwapQuote();
@@ -931,6 +934,50 @@
   }
 
   /* ---------- 借贷 ---------- */
+
+  /**
+   * 价格熔断提示（2026-12-12）。
+   *
+   * ref_paused = 1 表示现货价偏离平滑价超过 ±20%，新增借款暂停。
+   * 原来点「借款」只返回错误码 51，界面上什么提示都没有 ——
+   * 用户只会觉得「按钮坏了」。这里把原因和两个价格都摆出来。
+   *
+   * 注意：熔断**只停借款**，清算和估值照常。文案里要写清楚，
+   * 否则用户会误以为仓位不安全。
+   */
+  function renderLoanPaused(p) {
+    const el = $('#loanPaused');
+    if (!el) return;
+    if (!p || !p.refPaused) {
+      el.classList.add('hidden');
+      return;
+    }
+    // 平滑价与现货都是 PRICE_SCALE(=1e8) 口径的 zhu-per-atom
+    const ref = Number(p.refPrice) / 1e8;
+    const spot = (Number(p.ammHac) > 0 && Number(p.ammDs) > 0)
+      ? (Number(p.ammHac) / Number(p.ammDs))
+      : 0;
+    /* ⚠ 不按「偏高/偏低」分两句（2026-12-12）。
+       熔断状态由链上 ref:paused 决定，而它只在有人调用
+       loan_borrow / loan_liquidate / loan_add_collateral 时
+       经 ref_refresh() 重新判断 —— 期间偏离即使回到带内也不会自动清零。
+       所以界面上完全可能看到「偏离 18%，但熔断中」。
+       这时候写「超过 20% 阈值」就是自相矛盾，只能说清触发机制。 */
+    let body = '';
+    if (ref > 0 && spot > 0) {
+      const dev = Math.abs(spot / ref - 1) * 100;
+      body = t('loanPaused.body')
+        .replace('{spot}', spot.toPrecision(5))
+        .replace('{ref}', ref.toPrecision(5))
+        .replace('{dev}', (spot < ref ? '-' : '+') + dev.toFixed(1) + '%');
+    }
+    /* 这里的内容全部来自本文件的常量与数值，不含用户输入，
+       但为了保险仍做一次转义（金额格式化后可能带逗号/百分号）。 */
+    const safe = (s) => String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    el.innerHTML = `<b>${safe(t('loanPaused.title'))}</b><br>${safe(body)}`;
+    el.classList.remove('hidden');
+  }
 
   async function doBorrow() {
     if (!S.addr || S.busy) return;

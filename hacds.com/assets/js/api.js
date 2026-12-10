@@ -103,6 +103,10 @@
     ['lcut',          'lcut'],
     ['borrowPaused',  'borrow_paused'],
     ['refPrice',      'ref_price_of'],
+    /* 价格熔断（2026-12-12）：现货偏离平滑价超 ±20% 时置 1，
+       只暂停新增借款，不影响清算。没有这个字段时界面点「借款」
+       只会弹一个错误码，用户不知道为什么借不了。 */
+    ['refPaused',     'ref_paused'],
     ['hacdScore',     'hacd_score_total'],
     ['hacdCount',     'hacd_count'],
     ['hacdAvg',       'hacd_avg_score'],

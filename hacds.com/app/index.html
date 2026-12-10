@@ -250,6 +250,9 @@
 
     <!-- 借贷 -->
     <section class="panel hidden" data-panel="loan">
+      <!-- 熔断提示（2026-12-12）：ref_paused=1 时显示，解释为什么借不了款 -->
+      <div class="note warn loan-paused hidden" id="loanPaused" style="margin-bottom:14px"></div>
+
       <div class="grid-2">
         <div class="card">
           <div class="card-hd" data-i18n="app.borrow"></div>
@@ -272,11 +275,100 @@
           <label class="field-label" data-i18n="app.collAmount"></label>
           <input class="field-input mono" id="collAmt" type="text" placeholder="0" inputmode="decimal">
           <button class="btn btn-primary mt-4" id="btnCollateral" style="width:100%" data-i18n="app.addCollateral"></button>
-
-          <div class="note mt-5" style="font-size:13px">
-            <span data-i18n="app.loanNote"></span>
-          </div>
+          <p class="hint mt-3" style="font-size:12.5px;line-height:1.7" data-i18n="loan.collHint"></p>
         </div>
+      </div>
+
+      <!-- ===== 借贷说明（2026-12-12 用户要求详细化）===== -->
+      <div class="loan-docs">
+
+        <div class="card">
+          <div class="card-hd" data-i18n="loan.mechTitle"></div>
+          <p class="loan-p" data-i18n="loan.mechP1"></p>
+          <p class="loan-p" data-i18n="loan.mechP2"></p>
+          <p class="loan-p" data-i18n="loan.mechP3"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-hd" data-i18n="loan.limitTitle"></div>
+          <p class="loan-p" data-i18n="loan.limitP1"></p>
+          <ul class="loan-list">
+            <li data-i18n="loan.limitLi1"></li>
+            <li data-i18n="loan.limitLi2"></li>
+            <li data-i18n="loan.limitLi3"></li>
+          </ul>
+
+          <h4 class="loan-h4" data-i18n="loan.rateTitle"></h4>
+          <p class="loan-p" data-i18n="loan.rateP1"></p>
+          <table class="loan-table">
+            <thead><tr>
+              <th data-i18n="loan.rateThUtil"></th>
+              <th data-i18n="loan.rateThApr"></th>
+            </tr></thead>
+            <tbody>
+              <tr><td>0%</td><td>2%</td></tr>
+              <tr class="loan-tr-hl"><td data-i18n="loan.rateKink">35%（拐点）</td><td>6%</td></tr>
+              <tr><td data-i18n="loan.rateCap">50%（上限）</td><td>46%</td></tr>
+            </tbody>
+          </table>
+          <p class="loan-p dim" data-i18n="loan.rateP2"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-hd" data-i18n="loan.liqTitle"></div>
+          <p class="loan-p" data-i18n="loan.liqP1"></p>
+          <p class="loan-p" data-i18n="loan.liqP2"></p>
+          <table class="loan-table">
+            <thead><tr>
+              <th data-i18n="loan.liqThRatio"></th>
+              <th data-i18n="loan.liqThHow"></th>
+            </tr></thead>
+            <tbody>
+              <tr><td>105% ~ 160%</td><td data-i18n="loan.liqNormal"></td></tr>
+              <tr class="loan-tr-hl"><td data-i18n="loan.liqBelow">低于 105%</td><td data-i18n="loan.liqDeep"></td></tr>
+            </tbody>
+          </table>
+          <p class="loan-p dim" data-i18n="loan.liqP3"></p>
+        </div>
+
+        <details class="card loan-details">
+          <summary class="card-hd" data-i18n="loan.lossTitle"></summary>
+          <p class="loan-p" data-i18n="loan.lossP1"></p>
+          <table class="loan-table">
+            <thead><tr>
+              <th data-i18n="loan.lossThOrder"></th>
+              <th data-i18n="loan.lossThWho"></th>
+              <th data-i18n="loan.lossThNote"></th>
+            </tr></thead>
+            <tbody>
+              <tr><td>①</td><td data-i18n="loan.lossR1Who"></td><td data-i18n="loan.lossR1Note"></td></tr>
+              <tr><td>②</td><td data-i18n="loan.lossR2Who"></td><td data-i18n="loan.lossR2Note"></td></tr>
+              <tr><td>③</td><td data-i18n="loan.lossR3Who"></td><td data-i18n="loan.lossR3Note"></td></tr>
+              <tr><td>④</td><td data-i18n="loan.lossR4Who"></td><td data-i18n="loan.lossR4Note"></td></tr>
+              <tr><td>⑤</td><td data-i18n="loan.lossR5Who"></td><td data-i18n="loan.lossR5Note"></td></tr>
+              <tr class="loan-tr-hl"><td>⑥</td><td data-i18n="loan.lossR6Who"></td><td data-i18n="loan.lossR6Note"></td></tr>
+            </tbody>
+          </table>
+          <p class="loan-p" data-i18n="loan.lossP2"></p>
+        </details>
+
+        <details class="card loan-details">
+          <summary class="card-hd" data-i18n="loan.emaTitle"></summary>
+          <p class="loan-p" data-i18n="loan.emaP1"></p>
+          <pre class="loan-code" data-i18n="loan.emaFormula"></pre>
+          <ul class="loan-list">
+            <li data-i18n="loan.emaLi1"></li>
+            <li data-i18n="loan.emaLi2"></li>
+            <li data-i18n="loan.emaLi3"></li>
+          </ul>
+          <p class="loan-p" data-i18n="loan.emaP2"></p>
+          <ul class="loan-list">
+            <li data-i18n="loan.emaLi4"></li>
+            <li data-i18n="loan.emaLi5"></li>
+          </ul>
+          <p class="loan-p" data-i18n="loan.emaP3"></p>
+        </details>
+
       </div>
     </section>
 

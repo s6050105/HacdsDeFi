@@ -570,3 +570,87 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
 @media (max-width: 420px) {
   .acct-balances { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ==========================================================================
+   借贷页说明（2026-12-12）
+   ========================================================================== */
+.loan-docs { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.loan-p {
+  font-size: 13px; line-height: 1.8; color: var(--text-dim);
+  margin: 0 0 10px;
+}
+.loan-p:last-child { margin-bottom: 0; }
+.loan-p.dim { color: var(--text-faint); font-size: 12.5px; }
+.loan-h4 {
+  font-size: 14px; font-weight: 600; color: var(--text);
+  margin: 18px 0 8px;
+}
+.loan-list {
+  margin: 0 0 10px; padding-left: 20px;
+  font-size: 13px; line-height: 1.9; color: var(--text-dim);
+}
+.loan-list li { margin-bottom: 2px; }
+
+.loan-table {
+  width: 100%; border-collapse: collapse;
+  margin: 10px 0 12px; font-size: 12.5px;
+}
+.loan-table th, .loan-table td {
+  padding: 8px 10px; text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top; line-height: 1.6;
+}
+.loan-table th {
+  color: var(--text-faint); font-weight: 600;
+  font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em;
+  white-space: nowrap;
+}
+.loan-table td { color: var(--text-dim); }
+.loan-table td:first-child { color: var(--text); white-space: nowrap; }
+.loan-tr-hl td { background: var(--bg-elev); }
+.loan-tr-hl td:first-child { color: var(--amber); font-weight: 600; }
+
+.loan-code {
+  background: var(--bg-elev); border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  padding: 12px 14px; margin: 10px 0 12px;
+  font-family: var(--mono); font-size: 12px; line-height: 1.8;
+  color: var(--text-dim); white-space: pre-wrap; word-break: break-word;
+  overflow-x: auto;
+}
+
+/* 折叠块：summary 用卡片头样式，箭头随展开旋转 */
+.loan-details { padding: 0; overflow: hidden; }
+.loan-details > summary {
+  cursor: pointer; list-style: none;
+  padding: 14px 16px; margin: 0;
+  user-select: none;
+  display: flex; align-items: center; gap: 8px;
+}
+.loan-details > summary::-webkit-details-marker { display: none; }
+.loan-details > summary::before {
+  content: '▸'; font-size: 11px; color: var(--text-faint);
+  transition: transform .15s; display: inline-block;
+}
+.loan-details[open] > summary::before { transform: rotate(90deg); }
+.loan-details > summary:hover { background: var(--card-hover); }
+.loan-details[open] > summary { border-bottom: 1px solid var(--border); }
+.loan-details > *:not(summary) { padding-left: 16px; padding-right: 16px; }
+.loan-details > *:last-child { padding-bottom: 16px; }
+.loan-details .loan-table:first-of-type { margin-top: 12px; }
+
+/* 熔断提示条 */
+.note.loan-paused {
+  border-left: 3px solid var(--amber);
+  background: rgba(245, 165, 36, .08);
+  border-radius: var(--radius-sm, 8px);
+  padding: 12px 14px;
+  font-size: 13px; line-height: 1.8;
+  color: var(--text-dim);
+}
+.note.loan-paused b { color: var(--amber); }
+
+@media (max-width: 720px) {
+  .loan-table { font-size: 12px; }
+  .loan-table th, .loan-table td { padding: 6px 6px; }
+}

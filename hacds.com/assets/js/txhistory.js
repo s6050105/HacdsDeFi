@@ -205,7 +205,9 @@
       host.querySelectorAll('[data-hash]').forEach(el => {
         el.onclick = () => {
           const h = el.dataset.hash;
-          if (h) window.open(`${CFG.links.explorer}/transaction/${h}`, '_blank', 'noopener');
+          /* ⚠ 路径是 /tx/{hash}，不是 /transaction/{hash}（2026-12-12 修）。
+             参考：https://explorer.hacash.org/tx/637af254... */
+          if (h) window.open(`${CFG.links.explorer}/tx/${h}`, '_blank', 'noopener');
         };
       });
 
