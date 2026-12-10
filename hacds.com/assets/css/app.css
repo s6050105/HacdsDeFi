@@ -556,3 +556,17 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
   .circ-row { flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
   .circ-v { font-size: var(--fs-sm); }
 }
+
+/* 账户栏 6 项后的排布（2026-12-12）——
+   项数从 4 增至 6，窄屏 space-between 会把它们拉得很散，改成网格。 */
+@media (max-width: 720px) {
+  .acct-balances {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--sp-3) var(--sp-2) !important;
+    margin-left: 0; width: 100%;
+  }
+}
+@media (max-width: 420px) {
+  .acct-balances { grid-template-columns: repeat(2, 1fr); }
+}

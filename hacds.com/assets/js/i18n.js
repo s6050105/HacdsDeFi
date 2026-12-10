@@ -332,6 +332,8 @@
       'circ.circulatingNote': '不含池内与已销毁',
       'circ.minted': '已存入 HACD 兑换总量',
       'circ.burned': '已回收销毁（通缩）',
+      'app.contractHac': '合约内 HAC',
+      'app.claimableDs': '待领取 hacds',
       'home.qSwap': '兑换', 'home.qRedeem': '赎回 HACD', 'home.qTransfer': '转账', 'home.qLoan': '借贷',
       // ---- 轻量定位声明（2026-12-12）----
       'app.lightNote': '网页版为轻量入口：私钥由 MoneyNex 插件保管，本站不接触、不存储私钥。大额操作建议使用 PC 钱包或 Android 应用。',
@@ -752,6 +754,8 @@
       'circ.circulatingNote': 'excludes pool and burned',
       'circ.minted': 'Total minted via HACD deposits',
       'circ.burned': 'Reclaimed & burned (deflationary)',
+      'app.contractHac': 'Contract HAC',
+      'app.claimableDs': 'Claimable hacds',
       'home.qSwap': 'Swap', 'home.qRedeem': 'Redeem HACD', 'home.qTransfer': 'Send', 'home.qLoan': 'Borrow',
       'app.lightNote': 'This web app is a lightweight entry point: your private key is held by the MoneyNex extension, never touched or stored by this site. For large amounts, prefer the PC wallet or the Android app.',
       // ---- Vault dividends (2026-11-18) ----
@@ -1167,6 +1171,8 @@
       'circ.circulatingNote': 'havuz ve yakilan haric',
       'circ.minted': 'HACD yatirimindan toplam basim',
       'circ.burned': 'Geri alinan ve yakilan (deflasyon)',
+      'app.contractHac': 'Kontrat HAC',
+      'app.claimableDs': 'Talep edilebilir hacds',
       'home.qSwap': 'Takas', 'home.qRedeem': 'HACD geri al', 'home.qTransfer': 'Gonder', 'home.qLoan': 'Borclan',
       'app.lightNote': 'Bu web uygulamasi hafif bir giris noktasidir: ozel anahtariniz MoneyNex eklentisinde tutulur, bu site tarafindan asla erisilmez veya saklanmaz. Buyuk tutarlar icin PC cuzdanini veya Android uygulamasini tercih edin.',
       // ---- Kasa temettuleri (2026-11-18) ----

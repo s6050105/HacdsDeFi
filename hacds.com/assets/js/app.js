@@ -314,10 +314,39 @@
       ]);
       S.overview = ov; S.user = us; S.proto = pr;
 
-      // 余额
+      /* 账户栏（2026-12-12 补齐）。
+         ⚠ 钱包里的 HAC 和合约内的 HAC 积分是两笔账：充值进合约后
+           钱包余额变小、积分变大。原来只显示钱包余额，用户会以为钱丢了。
+
+         还要分清「钱包持有的 hacds」和「合约内可领取的配额」——
+           钱包里没持有并不等于没有资产，配额是记在合约 due: 里的。 */
       $('#balHac').textContent = API.fmt(API.parseHac(ov.hac), 4);
-      $('#balDs').textContent = API.fmtDs(us.due);
+
+      // 钱包里实际持有的 hacds（链上资产余额，不是合约配额）
+      const walletDs = (ov.assets || []).find(a => Number(a.serial) === 4000);
+      $('#balDs').textContent = walletDs
+        ? API.fmtDs(walletDs.amount)
+        : '0';
+
+      // 合约内 HAC 积分（bal:hac）
+      const hbEl = $('#balHacIn');
+      if (hbEl) {
+        hbEl.textContent = (us.hacBal != null && us.hacBal !== '')
+          ? API.fmt(Number(us.hacBal) / 1e8, 4) + ' HAC'
+          : '—';
+      }
+
+      // 待领取 hacds（due: 账本）
+      const dueEl = $('#balDsDue');
+      if (dueEl) dueEl.textContent = API.fmtDs(us.due) + ' hacds';
+
       $('#balHacd').textContent = ov.hacdCount;
+
+      // 合约池 HACD —— 合约持有的钻石总数
+      const poolEl = $('#balPool');
+      if (poolEl) {
+        poolEl.textContent = (pr && pr.hacdCount != null) ? pr.hacdCount : '—';
+      }
 
       // 资金页的「合约内余额」（2026-12-09 用户反馈：投入/取出之前看不到手头有多少）
       //   fundHacBal ← balance_hac（合约内 HAC 积分，zhu）
