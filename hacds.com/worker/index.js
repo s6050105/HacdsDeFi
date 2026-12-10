@@ -134,6 +134,19 @@ function route(url, env) {
     return { origin: IDX, path: '/backing' };
   }
 
+  /* 交易明细（2026-12-12 新增）。
+     网页版的交易历史走这里 —— 直接在浏览器里打 indexer.hacds.com 会被 CORS
+     拦掉（索引器本身不发 CORS 头），必须经这个 Worker 转发。
+
+     参数透传：?kind= / ?actor= / ?limit= / ?since= / ?until= */
+  if (p === '/api/txlist') {
+    return { origin: IDX, path: '/txlist' + (url.search || '') };
+  }
+  // 索引进度（排障用：接受多少块、卡在哪）
+  if (p === '/api/txstats') {
+    return { origin: IDX, path: '/txstats' };
+  }
+
   // HACD 详情（由索引器或节点提供）
   if (p === '/api/diamond/details') {
     return { origin: IDX, path: '/api/diamond/details' };

@@ -6,9 +6,9 @@
 <title>App — hacds</title>
 <meta name="description" content="hacds DeFi 控制台：兑换、流动性、借贷、HACD 赎回。">
 <link rel="icon" href="/assets/img/hacds_icon_32.png">
-<link rel="stylesheet" href="/assets/css/design-tokens.css?v=1794373175">
-<link rel="stylesheet" href="/assets/css/main.css?v=1794373175">
-<link rel="stylesheet" href="/assets/css/app.css?v=1794373175">
+<link rel="stylesheet" href="/assets/css/design-tokens.css?v=1796861299">
+<link rel="stylesheet" href="/assets/css/main.css?v=1796861299">
+<link rel="stylesheet" href="/assets/css/app.css?v=1796861299">
 </head>
 <body>
 
@@ -40,6 +40,9 @@
       <p class="dim" style="font-size:14px;line-height:1.7;margin-bottom:24px" data-i18n="app.connectHint"></p>
       <button class="btn btn-primary" id="btnConnect2" style="width:100%" data-i18n="app.connect"></button>
       <p class="faint mt-4" style="font-size:12px;line-height:1.6" data-i18n="app.needWallet"></p>
+      <!-- 定位声明（2026-12-12）：网页版不保管私钥，大额请用 PC/Android -->
+      <p class="note info mt-4" style="font-size:11.5px;line-height:1.7;text-align:left"
+         data-i18n="app.lightNote"></p>
     </div>
   </div>
 
@@ -86,7 +89,8 @@
 
     <!-- Tab 导航 -->
     <div class="tabs" id="tabs">
-      <button class="tab on" data-tab="hacd" data-i18n="app.tabHacd"></button>
+      <button class="tab on" data-tab="home" data-i18n="app.tabHome"></button>
+      <button class="tab" data-tab="hacd" data-i18n="app.tabHacd"></button>
       <button class="tab" data-tab="swap" data-i18n="app.tabSwap"></button>
       <button class="tab" data-tab="liquidity" data-i18n="app.tabLiquidity"></button>
       <button class="tab" data-tab="loan" data-i18n="app.tabLoan"></button>
@@ -96,6 +100,22 @@
       <button class="tab vault hidden" data-tab="vault" data-i18n="app.tabVault"></button>
       <button class="tab" data-tab="tools" data-i18n="app.tabTools"></button>
     </div>
+
+    <!-- 首页（2026-12-12）——
+         资产总览 / 协议状态 / 借贷状态只在首页出现，其它页签让出空间给当前功能。 -->
+    <section class="panel" data-panel="home">
+      <div class="home-quick" id="homeQuick">
+        <button class="home-q" data-go="swap"><span class="home-q-icon">⇄</span><span data-i18n="home.qSwap"></span></button>
+        <button class="home-q" data-go="hacd"><span class="home-q-icon">◆</span><span data-i18n="home.qRedeem"></span></button>
+        <button class="home-q" data-go="xfer"><span class="home-q-icon">→</span><span data-i18n="home.qTransfer"></span></button>
+        <button class="home-q" data-go="loan"><span class="home-q-icon">¥</span><span data-i18n="home.qLoan"></span></button>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="card-hd" data-i18n="tx.recent"></div>
+        <div class="tx-list" id="homeRecent"><div class="muted" data-i18n="tx.loading"></div></div>
+      </div>
+    </section>
 
     <!-- 兑换 -->
     <section class="panel hidden" data-panel="swap">
@@ -149,6 +169,13 @@
             <span data-i18n="app.swapNote"></span>
           </div>
         </div>
+      </div>
+
+      <!-- 流动性池交易历史（2026-12-12）—— 全体用户与合约的兑换/加池/撤池流水 -->
+      <div class="card" style="margin-top:14px">
+        <div class="card-hd" data-i18n="tx.poolTitle"></div>
+        <div class="tx-24h-slot"></div>
+        <div class="tx-list" id="tradeTxList"><div class="muted" data-i18n="tx.loading"></div></div>
       </div>
     </section>
 
@@ -228,7 +255,7 @@
     </section>
 
     <!-- HACD -->
-    <section class="panel" data-panel="hacd">
+    <section class="panel hidden" data-panel="hacd">
       <div class="grid-2">
 
         <!-- 左：我的钻石 → 存入 -->
@@ -296,6 +323,12 @@
           <p class="faint mt-2" style="font-size:11.5px;line-height:1.6" data-i18n="app.decimalNote"></p>
         </div>
 
+      </div>
+
+      <!-- 合约池存取记录（2026-12-12）—— 全体用户的 HACD 存入 / 赎回流水 -->
+      <div class="card" style="margin-top:14px">
+        <div class="card-hd" data-i18n="tx.hacdTitle"></div>
+        <div class="tx-list" id="hacdTxList"><div class="muted" data-i18n="tx.loading"></div></div>
       </div>
 
       <!-- 钻石详情弹窗（点卡片时打开，不占布局） -->
@@ -478,14 +511,15 @@
   </div>
 </main>
 
-<script src="/assets/js/config.js?v=1794373175"></script>
-<script src="/assets/js/i18n.js?v=1794373175"></script>
-<script src="/assets/js/diamondsvgimg.js?v=1794373175"></script>
-<script src="/assets/js/diamond-score.js?v=1794373175"></script>
-<script src="/assets/js/api.js?v=1794373175"></script>
-<script src="/assets/js/hacd-ui.js?v=1794373175"></script>
-<script src="/assets/js/wallet.js?v=1794373175"></script>
-<script src="/assets/js/txbuild.js?v=1794373175"></script>
-<script src="/assets/js/app.js?v=1794373175"></script>
+<script src="/assets/js/config.js?v=1796861299"></script>
+<script src="/assets/js/i18n.js?v=1796861299"></script>
+<script src="/assets/js/diamondsvgimg.js?v=1796861299"></script>
+<script src="/assets/js/diamond-score.js?v=1796861299"></script>
+<script src="/assets/js/api.js?v=1796861299"></script>
+<script src="/assets/js/hacd-ui.js?v=1796861299"></script>
+<script src="/assets/js/wallet.js?v=1796861299"></script>
+<script src="/assets/js/txbuild.js?v=1796861299"></script>
+<script src="/assets/js/txhistory.js?v=1796861299"></script>
+<script src="/assets/js/app.js?v=1796861299"></script>
 </body>
 </html>

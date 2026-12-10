@@ -16,6 +16,7 @@
 
   const S = {
     addr: null,
+    tab: 'home',       // 当前页签（2026-12-12 新增首页）
     overview: null,
     user: null,
     proto: null,
@@ -23,7 +24,6 @@
     pool: [],
     busy: false,
     // ---- 金库分红 ----
-    tab: 'hacd',       // 当前页签
     vault: null,       // 最近一次查询的数据
     vaultAt: 0,        // 缓存时间戳（30 秒）
   };
@@ -77,6 +77,8 @@
   document.addEventListener('DOMContentLoaded', async () => {
     window.I18N.init();
     bindUI();
+    // 首屏是首页：总览卡片显示、快捷入口可见（2026-12-12）
+    document.body.dataset.tab = S.tab;
 
     // 语言切换后重建动态内容。
     // i18n.apply 只处理页面里已有的 data-i18n 元素；
@@ -116,7 +118,11 @@
 
     $('#btnConnect').addEventListener('click', doConnect);
     $('#btnConnect2').addEventListener('click', doConnect);
-    $('#btnRefresh').addEventListener('click', refreshAll);
+    $('#btnRefresh').addEventListener('click', async () => {
+      await refreshAll();
+      // 手动刷新时历史也重拉一次（自动轮询不碰它，历史变化慢、索引器是共享服务）
+      loadHistory(true).catch(() => {});
+    });
 
     // Tabs
     $$('.tab').forEach(b => {
@@ -124,8 +130,23 @@
         S.tab = b.dataset.tab;
         $$('.tab').forEach(x => x.classList.toggle('on', x === b));
         $$('.panel').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== b.dataset.tab));
-        // 切到金库页签时刷新（30 秒缓存，来回切不会狂发请求）
+        /* 总览只在首页显示（2026-12-12）。
+           资产条和协议状态条是全局的（在页签之上），不随 panel 切换，
+           所以用 body 属性 + CSS 控制显隐，避免每页重复写一份。
+           这样其它页签能把首屏空间让给当前功能。 */
+        document.body.dataset.tab = S.tab;
+
         if (S.tab === 'vault') { refreshVault().then(renderVaultPanel); }
+        if (S.tab === 'home') { loadHistory(); }
+      });
+    });
+
+    // 首页快捷入口
+    $$('[data-go]').forEach(b => {
+      b.addEventListener('click', () => {
+        const tab = b.dataset.go;
+        const t2 = document.querySelector(`.tab[data-tab="${tab}"]`);
+        if (t2) t2.click();
       });
     });
 
@@ -219,6 +240,66 @@
     $('#btnConnect').textContent = API.shortAddr(addr);
     $('#acctAddr').textContent = addr;
     await refreshAll();
+    loadHistory();
+  }
+
+  /* ---------- 交易历史（2026-12-12）----------
+   *
+   * 数据来自索引器 /txlist（经 api.hacds.com 转发，绕开 CORS）。
+   * 只在进入应用时加载一次 —— 历史变化慢，没必要跟主面板一起轮询，
+   * 否则每 15 秒拉一遍 200 条很浪费（索引器是共享服务）。
+   * 用户想刷新时点「刷新」按钮会重新拉（见 bindUI 的 btnRefresh）。
+   */
+  let _histLoaded = false;
+
+  /**
+   * 加载两块公共流水。
+   *
+   * @param {boolean} force  true = 重新拉取（点「刷新」时用）
+   *
+   * ⚠ 交易页要算 24 小时汇总，而 render() 内部只把过滤后的行留在 DOM 上、
+   *   并不外泄原始数组。所以这里**自己取一次数据**，既画列表又算汇总，
+   *   不重复请求。
+   */
+  async function loadHistory(force) {
+    const H = window.HacdsTxHistory;
+    if (!H) return;
+    if (_histLoaded && !force) return;
+    _histLoaded = true;
+
+    const tradeEl = $('#tradeTxList');
+    if (tradeEl) {
+      try {
+        const rows = await H.fetch({ limit: 200, kind: 'swap,swap-buy,swap-sell,lp-add,lp-remove,lp-claim' });
+        H.renderRows(tradeEl, rows, { scope: 'swap', pageKey: 'trade' });
+        H.render24h(tradeEl, rows);
+      } catch (e) {
+        tradeEl.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+      }
+    }
+
+    const hacdEl = $('#hacdTxList');
+    if (hacdEl) {
+      try {
+        const rows = await H.fetch({ limit: 200, kind: 'hacd-in,hacd-out,hacd-recv,hacd-send' });
+        H.renderRows(hacdEl, rows, { scope: 'hacd', pageKey: 'hacd' });
+      } catch (e) {
+        hacdEl.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+      }
+    }
+
+    /* 首页「最近活动」只看**自己**的流水。
+       actor 传钱包地址 —— 索引器按 actor 过滤，不带这个参数会返回全网记录
+       （PC 钱包早期就踩过这个坑：用户在自己钱包里看到陌生人的合约交互）。 */
+    const homeEl = $('#homeRecent');
+    if (homeEl && S.addr) {
+      try {
+        const rows = await H.fetch({ limit: 200, actor: S.addr });
+        H.renderRows(homeEl, rows, { scope: 'all', pageKey: 'home' });
+      } catch (e) {
+        homeEl.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+      }
+    }
   }
 
   /* ---------- 刷新 ---------- */
@@ -235,7 +316,7 @@
 
       // 余额
       $('#balHac').textContent = API.fmt(API.parseHac(ov.hac), 4);
-      $('#balDs').textContent = us.due != null ? TX.atomsToDisplay(us.due) : '—';
+      $('#balDs').textContent = API.fmtDs(us.due);
       $('#balHacd').textContent = ov.hacdCount;
 
       // 资金页的「合约内余额」（2026-12-09 用户反馈：投入/取出之前看不到手头有多少）
@@ -250,13 +331,13 @@
       }
       const fdb = $('#fundDsBal');
       if (fdb) {
-        fdb.textContent = us.due != null ? TX.atomsToDisplay(us.due) + ' hacds' : '—';
+        fdb.textContent = us.due != null ? API.fmtDs(us.due) + ' hacds' : '—';
       }
 
       // 协议状态
       const p = pr;
       if (p.ammHac != null) $('#pHac').textContent = API.fmt(Number(p.ammHac) / 1e8, 4);
-      if (p.ammDs != null) $('#pDs').textContent = TX.atomsToDisplay(p.ammDs);
+      if (p.ammDs != null) $('#pDs').textContent = API.fmtDs(p.ammDs);
       if (p.lpTotal != null) $('#pLp').textContent = API.fmtBig(p.lpTotal);
       if (p.utilization != null) $('#pUtil').textContent = API.fmtBps(p.utilization, 1);
       if (p.coverage != null) $('#pCov').textContent = API.fmtBps(p.coverage, 1);
@@ -561,12 +642,12 @@
     // LP
     $('#myShares').textContent = u.lpShares != null ? API.fmtBig(u.lpShares) : '—';
     $('#myPendHac').textContent = u.lpPendingHac != null ? API.fmt(Number(u.lpPendingHac) / 1e8, 6) : '—';
-    $('#myPendDs').textContent = u.lpPendingDs != null ? TX.atomsToDisplay(u.lpPendingDs) : '—';
+    $('#myPendDs').textContent = API.fmtDs(u.lpPendingDs);
 
     // 借贷
     const coll = u.coll != null ? u.coll : 0;
     const debt = u.debtNow != null ? u.debtNow : (u.debt || 0);
-    $('#myColl').textContent = TX.atomsToDisplay(coll);
+    $('#myColl').textContent = API.fmtDs(coll);
     $('#myDebt').textContent = API.fmt(Number(debt) / 1e8, 4) + ' HAC';
 
     const health = u.health != null ? Number(u.health) : null;
@@ -640,16 +721,13 @@
       spot = hac / ds;
     }
 
-    /* ⚠ 输出量的精度必须跟着**资产本身**走（2026-12-12 修）。
+    /* ⚠ 输出量的精度跟着**资产本身**走（2026-12-12 修）。
        hacds 是 decimal=0 的整数资产；HAC 才有 8 位小数。
-       原来两个方向都写 got.toFixed(8)，HAC→hacds 时就显示成
-       「5672987989.34339619」—— 一个根本不可能存在的数量，
-       用户看到会以为哪里算错了。
-       同一段代码下面（swapMinOut）早就按方向分了整数/小数，
-       这里却漏了。 */
-    out.value = S.swapDir === 0
-      ? String(Math.floor(got))            // hacds：整数，向下取整（不能给出拿不到的量）
-      : got.toFixed(8);                    // HAC：8 位小数
+       原来两个方向都写 got.toFixed(8)，HAC→hacds 就显示成
+       「5672987989.34339619」—— 一个根本不可能存在的数量。
+       现在统一走 API.fmtDs / API.fmtHac，不再手工 toFixed。 */
+    const gotText = S.swapDir === 0 ? API.fmtDs(got) : API.fmtHac(got);
+    out.value = gotText;
 
     const execPrice = amt > 0 ? got / amt : 0;
     const imp = amt > 0 ? Math.abs(execPrice / spot - 1) * 100 : 0;
@@ -658,18 +736,21 @@
       (S.swapDir === 0 ? ' hacds/HAC' : ' HAC/hacds');
     impact.textContent = imp.toFixed(3) + '%';
     impact.style.color = imp > 5 ? 'var(--red)' : imp > 1 ? 'var(--amber)' : 'var(--text)';
-    minEl.textContent = S.swapDir === 0
-      ? String(Math.floor(got * 0.995))
-      : got.toFixed(8);
 
-    // 滑点保护默认值必须与**输入方向**同量纲，且不带小数：
-    //   HAC → hacds：min_out 是 hacds（decimal 0），displayToAtoms 只收纯整数
-    //   hacds → HAC：min_out 是 zhu，hacToZhu 可以吃小数
-    // 旧代码对两个方向都写 .toFixed(8)，在 decimal=0 下会产出
-    // "33183372.00000000" 这类字符串 → displayToAtoms 返回 null → 构建失败。
+    /* 最少得到（展示用，带千分位）：
+       hacds 侧必须向下取整 —— 不能承诺用户拿不到的量。 */
+    const minVal = got * 0.995;
+    minEl.textContent = S.swapDir === 0
+      ? API.fmtDs(minVal, { floor: true })
+      : API.fmtHac(minVal);
+
+    /* ⚠ 表单值必须是**纯数字，不能带千分位逗号**（2026-12-12）。
+       displayToAtoms 用 /^\d+$/ 校验 hacds，逗号会让它返回 null，
+       用户看到的是「构建失败」这种莫名其妙的报错。
+       所以展示走 fmtDs（带逗号），输入走这里（不带）。 */
     $('#swapMinOut').value = S.swapDir === 0
-      ? String(Math.floor(got * 0.995))
-      : (got * 0.995).toFixed(8);
+      ? String(Math.floor(minVal))
+      : (minVal).toFixed(8);
   }
 
   async function doSwap() {

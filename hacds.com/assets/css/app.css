@@ -436,3 +436,103 @@ html[lang="zh-CN"] .modal-box .det-row .k::after { content: '：'; }
   border:1px solid rgba(208,135,112,.35);
   color:var(--warn,#d08770);
 }
+
+/* ==========================================================================
+   交易历史（2026-12-12）
+   与 PC 钱包同一套视觉：图标 + 标题/副标题/金额 + 时间/区块。
+   ========================================================================== */
+.tx-list { display: flex; flex-direction: column; gap: 1px; }
+
+.tx-row {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-2);
+  border-radius: var(--radius-sm, 8px);
+  cursor: pointer;
+  transition: background .12s;
+}
+.tx-row:hover { background: var(--card-hover); }
+.tx-row + .tx-row { border-top: 1px solid var(--border); }
+
+.tx-icon {
+  flex: 0 0 26px; height: 26px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 13px; font-weight: 700;
+  background: var(--bg-elev); color: var(--text-dim);
+}
+.tx-icon.in   { color: var(--green); background: rgba(61, 214, 140, .1); }
+.tx-icon.out  { color: var(--amber); background: rgba(245, 165, 36, .1); }
+.tx-icon.swap { color: var(--blue);  background: var(--blue-glow); }
+
+.tx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tx-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.tx-sub {
+  font-size: var(--fs-xs); color: var(--text-faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tx-amt { font-size: var(--fs-sm); color: var(--text-dim); }
+
+.tx-side {
+  flex: 0 0 auto; display: flex; flex-direction: column;
+  align-items: flex-end; gap: 2px; text-align: right;
+}
+.tx-time, .tx-h {
+  font-size: var(--fs-xs); color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 翻页条：固定在列表下方，页数不足时不渲染 */
+.tx-pager {
+  display: flex; align-items: center; justify-content: center;
+  gap: var(--sp-4);
+  margin-top: var(--sp-4); padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.tx-pager button[disabled] { opacity: .35; cursor: default; }
+.tx-pager-info {
+  font-size: var(--fs-sm); color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.tx-pager-total { color: var(--text-faint); font-size: var(--fs-xs); }
+
+/* 24 小时成交汇总 */
+.tx-24h {
+  display: flex; align-items: baseline; flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-2);
+  margin-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.tx-24h-k { color: var(--text-dim); }
+.tx-24h-v { color: var(--text); font-weight: 600; }
+.tx-24h-sep { color: var(--text-faint); }
+.tx-24h-n { margin-left: auto; color: var(--text-faint); font-size: var(--fs-xs); }
+
+@media (max-width: 520px) {
+  .tx-side .tx-h { display: none; }
+}
+
+/* ==========================================================================
+   首页与总览卡片的可见性（2026-12-12）
+   资产条和协议状态条放在页签之上，只在首页显示；
+   其它页签把它们藏起来，把首屏空间让给当前功能。
+   ========================================================================== */
+body[data-tab]:not([data-tab="home"]) .acct-bar,
+body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
+
+/* 首页快捷入口 */
+.home-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-3); }
+.home-q {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--sp-2); padding: var(--sp-4) var(--sp-2);
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius, 10px); cursor: pointer;
+  color: var(--text); font-size: var(--fs-sm); font-weight: 600;
+  transition: background .12s, border-color .12s;
+}
+.home-q:hover { background: var(--card-hover); border-color: var(--border-lit); }
+.home-q-icon { font-size: 20px; line-height: 1; opacity: .9; }
+
+@media (max-width: 520px) {
+  .home-quick { grid-template-columns: repeat(2, 1fr); }
+}

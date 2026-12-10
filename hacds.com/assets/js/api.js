@@ -191,6 +191,62 @@
     return String(s).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
 
+  /* ==========================================================================
+     按资产精度格式化金额（2026-12-12 新增）
+     --------------------------------------------------------------------------
+     为什么要有这一层：hacds 是 decimal=0 的整数资产，HAC 有 8 位小数。
+     直接用 Number(x).toFixed(8) 画 hacds，会显示成
+     「5672987989.34339619」—— 一个根本不可能存在的数量。
+     兑换输出框就是这么错的。
+
+     现在所有金额显示都必须走这两个函数之一，不要再手工 toFixed。
+     ========================================================================== */
+
+  /**
+   * hacds 数量（decimal=0，整数）。
+   * @param {string|number|bigint} v  atoms 原值（= 个数，不除以 1e8）
+   * @param {object} [opt]  { floor:true } 浮点输入时向下取整（报价场景用）
+   */
+  function fmtDs(v, opt) {
+    if (v == null || v === '') return '—';
+    let s;
+    try {
+      // 优先 BigInt：5.9e15 已经超过 Number.MAX_SAFE_INTEGER，用 Number 会丢精度
+      s = BigInt(typeof v === 'number' ? Math.floor(v) : String(v)).toString();
+    } catch (e) {
+      const n = Number(v);
+      if (!isFinite(n)) return '—';
+      s = String(opt && opt.floor ? Math.floor(n) : Math.round(n));
+    }
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  /**
+   * HAC 数量。输入是 zhu（1 HAC = 1e8 zhu）。
+   * @param {string|number|bigint} zhu
+   * @param {number} [dec=8]  保留几位小数（末尾 0 会去掉）
+   */
+  function fmtHac(zhu, dec) {
+    if (zhu == null || zhu === '') return '—';
+    let v;
+    try { v = Number(BigInt(String(zhu))) / 1e8; }
+    catch (e) { v = Number(zhu) / 1e8; }
+    if (!isFinite(v)) return '—';
+    const d = dec == null ? 8 : dec;
+    const s = v.toFixed(d);
+    // 去掉末尾多余的 0（"100.00000000" → "100"）
+    const trimmed = s.includes('.') ? s.replace(/\.?0+$/, '') : s;
+
+    /* ⚠ 千分位只能加在**整数部分**（2026-12-12 修）。
+       原来对整个字符串跑 /\B(?=(\d{3})+(?!\d))/g，小数位也被分组 ——
+       451.118978 被切成 "451.118,978"，读起来像三百多万。 */
+    const dot = trimmed.indexOf('.');
+    const intPart = dot < 0 ? trimmed : trimmed.slice(0, dot);
+    const fracPart = dot < 0 ? '' : trimmed.slice(dot);
+    const withSep = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return withSep + fracPart;
+  }
+
   /** 万分比 → 百分比字符串 */
   function fmtBps(bps, d) {
     if (bps == null) return '—';
@@ -224,6 +280,7 @@
     get, callView, callViewAt, blockHeight, balance, poolHacd, diamondDetails,
     protocolState, userState, detectVersion, backing,
     parseHac, fmt, fmtBig, fmtBps, shortAddr,
+    fmtDs, fmtHac,          // 按资产精度格式化，金额显示一律走这两个
     CFG,
   };
 })();

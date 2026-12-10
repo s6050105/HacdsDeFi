@@ -63,6 +63,7 @@ FILES=(
   assets/js/i18n.js
   assets/js/markdown.js
   assets/js/txbuild.js
+  assets/js/txhistory.js
   assets/js/wallet.js
   # 通用文档查看器（白皮书 / 使用说明 / RPC 三页共用）
   assets/js/docview.js
