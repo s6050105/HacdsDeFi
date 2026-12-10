@@ -1,6 +1,6 @@
 # HacdsDeFi Kullanım Kılavuzu
 
-2026-11-18　PC cüzdanı 0.4.5 / Android 0.3.0 için
+PC cüzdanı / Android uygulaması için (guncel surum icin indirme sayfasina bakin)
 
 > Bu belge #4000 kontratına karşılık gelir (adres
 > `bw2sRCNPw3DsvAyS9o8CeMbJJhQ9NJ37h`, hacds varlık serial 4000,
@@ -31,9 +31,9 @@ Tutarın geçtiği her yerde birim belirtilmiştir. **Hata yapılması en kolay 
 
 | Platform | Dosya | Not |
 |---|---|---|
-| PC | `HacdsDeFi-Setup-0.4.5-x64.exe` | Kurulum paketi, çift tıklayıp kurun |
-| PC | `HacdsDeFi-0.4.5-x64.exe` | Taşınabilir, çift tıklayıp çalıştırın |
-| Android | `HacdsDeFi-0.3.0-arm64.apk` | "Bilinmeyen kaynaklardan kurulum"a izin vermelisiniz |
+| PC | `HacdsDeFi-Setup-<surum>-x64-fullnode.exe` | Kurulum paketi, çift tıklayıp kurun |
+| PC | `HacdsDeFi-<surum>-x64-fullnode.exe` | Taşınabilir, çift tıklayıp çalıştırın |
+| Android | `HacdsDeFi-<surum>-arm64.apk` | "Bilinmeyen kaynaklardan kurulum"a izin vermelisiniz |
 
 PC için ikisinden birini seçin. Telefonlar arm64 olmalı (son yılların tüm yaygın
 modelleri).

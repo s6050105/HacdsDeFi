@@ -309,13 +309,22 @@ class Indexer:
                     json.dump(snap, f, ensure_ascii=False, indent=1)
                 os.replace(tmp, self.state_file)
                 return True
-            except Exception:                                      # noqa: BLE001
+            except Exception as e:                                 # noqa: BLE001
+                # ⚠ 原来这里只 return False，异常被完全吞掉（2026-12-12）。
+                #   症状：进程活着、/health 正常、/watchlist 能返回，
+                #   但 watch.json 永远不落盘 —— 每次重启都从头全量重扫，
+                #   watched 也永远停在半截的数字上。
+                #   实测踩过：服务器上 head=0 watched=2 卡了很久，
+                #   根因就是写文件失败但没人知道。
+                print(f"[indexer] 台账写入失败: {e} (path={self.state_file})",
+                      flush=True)
                 try:
                     os.unlink(tmp)
                 except OSError:
                     pass
                 return False
-        except Exception:                                          # noqa: BLE001
+        except Exception as e:                                     # noqa: BLE001
+            print(f"[indexer] 台账保存异常: {e} (path={self.state_file})", flush=True)
             return False
 
     # ---- 台账 ----
@@ -1381,6 +1390,12 @@ def main():
     global READ_ONLY, TXIDX
     READ_ONLY = bool(args.read_only)
     IDX = Indexer(args.node, args.contract, args.state, args.window, args.workers)
+    # 启动时把台账路径打出来（2026-12-12）。
+    # 排查「watch.json 没生成」时，第一件事就是确认它想写到哪里。
+    print(f"[indexer] 台账文件: {os.path.abspath(args.state)}", flush=True)
+    _st_dir = os.path.dirname(os.path.abspath(args.state))
+    print(f"[indexer] 台账目录可写: {os.access(_st_dir, os.W_OK)}"
+          f" (dir={_st_dir})", flush=True)
 
     # ---------- 交易明细索引（2026-12-12）----------
     # 钱包的交易历史改查这里。首次会从 --tx-from 指的高度扫到链头

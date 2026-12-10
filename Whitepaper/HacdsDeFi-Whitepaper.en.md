@@ -648,8 +648,8 @@ entire Hacash ecosystem.
 | Testnet | Local full node + multiple addresses; groups A/B/C/G, 40 functional tests, all pass |
 | Attack tests | 43 attack scenarios (reentrancy, front-running, price manipulation, underflow, etc.) |
 | Server side | Full node / indexer / build service / keeper all online, autostart on boot |
-| PC wallet | v0.4.5, Windows installer + portable build |
-| Android | v0.3.0, signed APK, arm64 |
+| PC wallet | Windows installer + portable build, bundles the full node and indexer |
+| Android | Signed APK, arm64 |
 | Website | hacds.com (whitepaper, docs, web console) |
 
 ### 6.2 Deployment

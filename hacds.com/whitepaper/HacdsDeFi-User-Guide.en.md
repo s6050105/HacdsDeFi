@@ -1,6 +1,6 @@
 # HacdsDeFi User Guide
 
-2026-11-18　For PC wallet 0.4.5 / Android 0.3.0
+For PC wallet / Android app (see the download page for the current version)
 
 > This document corresponds to contract #4000 (address
 > `bw2sRCNPw3DsvAyS9o8CeMbJJhQ9NJ37h`, hacds asset serial 4000,
@@ -33,9 +33,9 @@ Every place an amount appears, the unit is stated. **This is the easiest place t
 
 | Platform | File | Notes |
 |---|---|---|
-| PC | `HacdsDeFi-Setup-0.4.5-x64.exe` | Installer, double-click to install |
-| PC | `HacdsDeFi-0.4.5-x64.exe` | Portable, double-click to run |
-| Android | `HacdsDeFi-0.3.0-arm64.apk` | Must allow "install from unknown sources" |
+| PC | `HacdsDeFi-Setup-<version>-x64-fullnode.exe` | Installer, double-click to install |
+| PC | `HacdsDeFi-<version>-x64-fullnode.exe` | Portable, double-click to run |
+| Android | `HacdsDeFi-<version>-arm64.apk` | Must allow "install from unknown sources" |
 
 Pick one of the two PC builds. Phones must be arm64 (every mainstream device of
 recent years).
