@@ -2027,9 +2027,12 @@ function createWindow() {
      排障必需的：渲染进程的 console.log 只进 DevTools，不会出现在
      启动日志文件里，前端问题以前只能靠猜或者让用户开 F12。
      只转发 warn/error 和带 [tx] 前缀的信息，避免刷屏。 */
-  win.webContents.on('console-message', (_e, level, message) => {
+  win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
     if (level >= 2 || /\[tx\]|\[hacd\]/.test(message)) {
-      console.log('[renderer] ' + message);
+      // 带上行号与源文件，否则「Assignment to constant variable」这类
+      // 无栈错误根本定位不到位置（2026-12-12）
+      const where = sourceId ? ` (${String(sourceId).split(/[\/]/).pop()}:${line})` : '';
+      console.log('[renderer] ' + message + where);
     }
   });
 

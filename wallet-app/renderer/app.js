@@ -1470,9 +1470,6 @@ const TX_PAGE = {};                    // key -> 当前页（0 起）
    首条注池记录直接能翻过去。 */
 const TX_PAGE_SIZE = 10;
 
-/* 各列表已见过的最大高度（按 pageKey），用于锁定容器高度，
-   避免翻页时底部按钮上下跳动（2026-12-12）。 */
-const TX_PAGE_MINH = {};
 
 async function renderTxList(host, opts = {}) {
   if (!host) return;
@@ -1584,24 +1581,20 @@ async function renderTxList(host, opts = {}) {
      *   而 totalPages<=1 的分支又只 remove 一条，单页时也清不干净。
      *   现在按 pageKey 生成唯一标记，先把同 key 的旧条全删掉，
      *   再按需插一条。 */
-    /* 锁定列表高度，让翻页条不再上下跳（2026-12-12）。
-     * ⚠ 症状：第 1 页 10 行、第 2 页 6 行，列表矮了 4 行，
-     *   底部翻页条跟着往上窜 —— 用户点「下一页」时光标就落在空处。
-     * 做法：按 pageKey 记住渲染过的最高的那一页，把它设成 minHeight。
-     *   之后任何一页（哪怕只有 1 行）都把容器撑到同样高度，
-     *   翻页条始终停在原处。
-     * 窗口尺寸变化时行高会变，所以监听 resize 清掉缓存重新量。 */
-    if (!host.dataset.minhBound) {
-      host.dataset.minhBound = '1';
-      window.addEventListener('resize', () => { TX_PAGE_MINH = {}; }, { passive: true });
-    }
-    const curH = host.scrollHeight || 0;
-    const prevMax = TX_PAGE_MINH[pageKey] || 0;
-    const lockH = Math.max(prevMax, curH);
-    if (lockH > 0) {
-      TX_PAGE_MINH[pageKey] = lockH;
-      host.style.minHeight = lockH + 'px';
-    }
+    /* 翻页条防跳动：不再写 minHeight（2026-12-12 移除）。
+     *
+     * 原来这里按「渲染过的最高的那一页」给列表设内联 minHeight，
+     * 想让翻页条位置固定。它确实解决了跳动，但代价是：
+     *   首页/交易页的列表在普通文档流里，minHeight 只是让它变高，无害；
+     *   HACD 页的列表在**定高卡片 + flex:1 + overflow:auto** 的容器里，
+     *   minHeight=838px 直接把列表撑到 838，而卡片只有 566 ——
+     *   列表溢出卡片、翻页条被推出可视区，整套滚动彻底失效。
+     *   实测：列表 h=838 sh=838、翻页条 top=1078 而卡片只有 566。
+     *
+     * 现在两个列表都不需要它了：
+     *   · HACD 页：卡片定高，列表 flex 分配剩余空间，自己滚，翻页条钉底
+     *   · 首页/交易页：卡片高度由内容决定，翻页条紧跟列表，不会跳
+     */
 
     const pagerSel = '.tx-pager[data-pager-for="' + pageKey + '"]';
     if (host.parentElement) {
@@ -1633,6 +1626,7 @@ async function renderTxList(host, opts = {}) {
     if (scope === 'hacd' && list.length) {
       enrichHacdAmounts(host, list).catch(() => {});
     }
+
   };
 
   try {
@@ -2500,6 +2494,118 @@ function renderLpPage(host) {
  * 把健康数据搬进借款卡，是因为用户要「看着可借额度决定借多少」，
  * 分开放就得来回对照。
  */
+/**
+ * 借贷说明区块（2026-12-12，与网页版同步）。
+ *
+ * 原来的借贷页只有两栏操作卡 + 一句 loan.note，用户反馈「下面空缺很多」，
+ * 而且几个关键约束完全没写：
+ *   · 只有还清才解锁抵押（部分还款一点都不退）
+ *   · 还款扣的是合约内 HAC 积分，不是钱包余额
+ *   · 坏账由谁承担
+ *   · 估值价格怎么来的（EMA 平滑 + 取低）
+ *
+ * 内容全部来自合约常量，合约不可升级 → 这些数字永远不会变，可以硬编码。
+ * 两块较长的内容（坏账瀑布、EMA 公式）用 details 折叠，默认收起。
+ */
+function buildLoanDocs() {
+  const wrap = document.createElement('div');
+  wrap.className = 'loan-docs';
+
+  const card = (title, inner) => {
+    const d = document.createElement('div');
+    d.className = 'card';
+    d.innerHTML = `<div class="card-hd">${title}</div>${inner}`;
+    return d;
+  };
+
+  const details = (title, inner) => {
+    const d = document.createElement('details');
+    d.className = 'card loan-details';
+    d.innerHTML = `<summary class="card-hd">${title}</summary>${inner}`;
+    return d;
+  };
+
+  const row = (a, b, c) => c === undefined
+    ? `<tr><td>${a}</td><td>${b}</td></tr>`
+    : `<tr><td>${a}</td><td>${b}</td></tr>`;
+  const row3 = (a, b, c) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`;
+
+  // ① 机制
+  wrap.appendChild(card(t('loan.mechTitle'), `
+    <p class="loan-p">${t('loan.mechP1')}</p>
+    <p class="loan-p">${t('loan.mechP2')}</p>
+    <p class="loan-p">${t('loan.mechP3')}</p>`));
+
+  // ② 能借多少 + 利息
+  wrap.appendChild(card(t('loan.limitTitle'), `
+    <p class="loan-p">${t('loan.limitP1')}</p>
+    <ul class="loan-list">
+      <li>${t('loan.limitLi1')}</li>
+      <li>${t('loan.limitLi2')}</li>
+      <li>${t('loan.limitLi3')}</li>
+    </ul>
+    <h4 class="loan-h4">${t('loan.rateTitle')}</h4>
+    <p class="loan-p">${t('loan.rateP1')}</p>
+    <table class="loan-table">
+      <thead><tr><th>${t('loan.rateThUtil')}</th><th>${t('loan.rateThApr')}</th></tr></thead>
+      <tbody>
+        <tr><td>0%</td><td>2%</td></tr>
+        <tr class="loan-tr-hl"><td>${t('loan.rateKink')}</td><td>6%</td></tr>
+        <tr><td>${t('loan.rateCap')}</td><td>46%</td></tr>
+      </tbody>
+    </table>
+    <p class="loan-p dim">${t('loan.rateP2')}</p>`));
+
+  // ③ 抵押与清算
+  wrap.appendChild(card(t('loan.liqTitle'), `
+    <p class="loan-p">${t('loan.liqP1')}</p>
+    <p class="loan-p">${t('loan.liqP2')}</p>
+    <table class="loan-table">
+      <thead><tr><th>${t('loan.liqThRatio')}</th><th>${t('loan.liqThHow')}</th></tr></thead>
+      <tbody>
+        <tr><td>105% ~ 160%</td><td>${t('loan.liqNormal')}</td></tr>
+        <tr class="loan-tr-hl"><td>${t('loan.liqBelow')}</td><td>${t('loan.liqDeep')}</td></tr>
+      </tbody>
+    </table>
+    <p class="loan-p dim">${t('loan.liqP3')}</p>`));
+
+  // ④ 坏账瀑布（折叠）
+  wrap.appendChild(details(t('loan.lossTitle'), `
+    <p class="loan-p">${t('loan.lossP1')}</p>
+    <table class="loan-table">
+      <thead><tr>
+        <th>${t('loan.lossThOrder')}</th><th>${t('loan.lossThWho')}</th><th>${t('loan.lossThNote')}</th>
+      </tr></thead>
+      <tbody>
+        ${row3('①', t('loan.lossR1Who'), t('loan.lossR1Note'))}
+        ${row3('②', t('loan.lossR2Who'), t('loan.lossR2Note'))}
+        ${row3('③', t('loan.lossR3Who'), t('loan.lossR3Note'))}
+        ${row3('④', t('loan.lossR4Who'), t('loan.lossR4Note'))}
+        ${row3('⑤', t('loan.lossR5Who'), t('loan.lossR5Note'))}
+        <tr class="loan-tr-hl">${row3('⑥', t('loan.lossR6Who'), t('loan.lossR6Note'))}</tr>
+      </tbody>
+    </table>
+    <p class="loan-p">${t('loan.lossP2')}</p>`));
+
+  // ⑤ 估值价格 / EMA（折叠）
+  wrap.appendChild(details(t('loan.emaTitle'), `
+    <p class="loan-p">${t('loan.emaP1')}</p>
+    <pre class="loan-code">${t('loan.emaFormula')}</pre>
+    <ul class="loan-list">
+      <li>${t('loan.emaLi1')}</li>
+      <li>${t('loan.emaLi2')}</li>
+      <li>${t('loan.emaLi3')}</li>
+    </ul>
+    <p class="loan-p">${t('loan.emaP2')}</p>
+    <ul class="loan-list">
+      <li>${t('loan.emaLi4')}</li>
+      <li>${t('loan.emaLi5')}</li>
+    </ul>
+    <p class="loan-p">${t('loan.emaP3')}</p>`));
+
+  return wrap;
+}
+
 function renderLoanPage(host) {
   const wrap = document.createElement('div');
   wrap.className = 'grid-2';
@@ -2517,7 +2623,12 @@ function renderLoanPage(host) {
       <button class="btn-primary" id="lnDoBorrow" style="width:100%;margin-top:var(--sp-4)">${t('loan.doBorrow')}</button>
       <label class="field-label" style="margin-top:var(--sp-5)">${t('loan.repayAmt')}</label>
       <input class="field-input mono" id="lnRepayAmt" type="text" placeholder="0.0" inputmode="decimal">
-      <button class="btn-ghost" id="lnDoRepay" style="width:100%;margin-top:var(--sp-4)">${t('loan.doRepay')}</button>
+      <!-- 还款扣的是合约内 HAC 积分，不是钱包余额（2026-12-12）——
+           合约 loan_repay 里判断 bal < pay_nom 就 return 11，
+           积分不足直接失败。原来界面没有任何提示，用户看到错误码 11
+           完全不知道该先充值。注意：这段在模板字符串里，不能出现反引号。 -->
+      <p class="hint" style="margin-top:var(--sp-2);font-size:var(--fs-xs);color:var(--text-faint);line-height:1.6">${t('loan.repayHint')}</p>
+      <button class="btn-ghost" id="lnDoRepay" style="width:100%;margin-top:var(--sp-2)">${t('loan.doRepay')}</button>
     </div>
 
     <div class="card">
@@ -2528,6 +2639,7 @@ function renderLoanPage(host) {
       <p class="hint" style="margin-top:var(--sp-5);font-size:var(--fs-sm);color:var(--text-faint)">${t('loan.note')}</p>
     </div>`;
   host.appendChild(wrap);
+  host.appendChild(buildLoanDocs());
 
   const $ = sel => wrap.querySelector(sel);
 
@@ -2572,6 +2684,30 @@ function renderLoanPage(host) {
     if (!S.addr) return log(t('acct.locked'), 'err');
     const a = $('#lnRepayAmt').value.trim();
     if (!a || Number(a) <= 0) return log(t('swap.needAmt'), 'warn');
+
+    /* 先查合约内 HAC 积分（2026-12-12）。
+       合约还款扣的是 bal:hac 积分，不是钱包余额；积分不足时返回 11。
+       不预检的话，用户只会看到一个干巴巴的错误码。 */
+    try {
+      readCfgFromUI();
+      const need = Math.round(Number(a) * ATOMS_PER_UNIT);
+      const bres = await window.api.contractCall({
+        node: S.cfg.node, contract: S.cfg.contract,
+        fn: 'balance_hac', caller: S.addr, params: `${S.addr}:address`,
+      });
+      if (bres && bres.ok) {
+        const have = Number(bres.data.ret_val || 0);
+        if (have < need) {
+          const fmt = (z) => (z / 1e8).toFixed(4).replace(/\.?0+$/, '');
+          return log(have === 0
+            ? t('err.repayNoPoints')
+            : t('err.repayNeedDeposit', {
+                have: fmt(have), need: fmt(need), short: fmt(need - have),
+              }), 'warn');
+        }
+      }
+    } catch (e) { /* 查询失败就放行，交给链上报错 */ }
+
     const btn = $('#lnDoRepay'); btn.disabled = true; btn.textContent = t('btn.gening');
     try {
       readCfgFromUI();
@@ -2927,10 +3063,11 @@ function renderXferPage(host) {
     </div>`;
   host.appendChild(wrap);
 
-  // HACD 转账（整行）
+  /* HACD 转账（2026-12-12：从整行改为网格内一格）。
+     四张卡片（HAC / hacds / HACD / 其它资产）尺寸一致、2 列并排，
+     原来后两张各占整行，视觉上前两张窄、后两张宽，很不整齐。 */
   const hacdCard = document.createElement('div');
   hacdCard.className = 'card';
-  hacdCard.style.marginTop = 'var(--sp-4)';
   hacdCard.innerHTML = `
     <div class="card-hd">${t('xfer.hacdTitle')}</div>
     <p class="desc" style="font-size:12.5px">${t('xfer.hacdNote')}</p>
@@ -2939,29 +3076,24 @@ function renderXferPage(host) {
     <label class="field-label" style="margin-top:var(--sp-4)">${t('f.toAddr')}</label>
     <input class="field-input mono" id="xferHacdTo" type="text" placeholder="1XXXXXXXX...">
     <button class="btn-primary" id="btnXferHacd" style="width:100%;margin-top:var(--sp-4)">${t('xfer.doHacd')}</button>`;
-  host.appendChild(hacdCard);
+  // 放进同一个 grid-2，与上面两张并排
+  wrap.appendChild(hacdCard);
 
   // 其它资产（PC 端独有，网页端也已加）
   const otherCard = document.createElement('div');
   otherCard.className = 'card';
-  otherCard.style.marginTop = 'var(--sp-4)';
   otherCard.innerHTML = `
     <div class="card-hd">${t('op.trOther.t')}</div>
     <p class="desc" style="font-size:12.5px">${t('op.trOther.d')}</p>
-    <div class="grid-2" style="gap:var(--sp-3)">
-      <div>
-        <label class="field-label">${t('f.serialNum')}</label>
-        <input class="field-input mono" id="xferOtherSerial" type="text" placeholder="${HACDS_SERIAL}">
-      </div>
-      <div>
-        <label class="field-label">${t('f.atomsNum2')}</label>
-        <input class="field-input mono" id="xferOtherAtoms" type="text" placeholder="0">
-      </div>
-    </div>
+    <!-- 卡片现在只占半屏宽，内部再分两列会挤，改成上下排 -->
+    <label class="field-label">${t('f.serialNum')}</label>
+    <input class="field-input mono" id="xferOtherSerial" type="text" placeholder="${HACDS_SERIAL}">
+    <label class="field-label" style="margin-top:var(--sp-3)">${t('f.atomsNum2')}</label>
+    <input class="field-input mono" id="xferOtherAtoms" type="text" placeholder="0">
     <label class="field-label" style="margin-top:var(--sp-3)">${t('f.toAddr')}</label>
     <input class="field-input mono" id="xferOtherTo" type="text" placeholder="1XXXXXXXX...">
     <button class="btn-primary" id="btnXferOther" style="width:100%;margin-top:var(--sp-4)">${t('op.trOther.t')}</button>`;
-  host.appendChild(otherCard);
+  wrap.appendChild(otherCard);
 
   // ---------------- 事件 ----------------
   const $w = sel => host.querySelector(sel);

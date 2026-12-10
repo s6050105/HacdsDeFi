@@ -484,6 +484,33 @@ class Indexer:
                             per_fn[main or frm or to].get("hacd_transfer", 0) + 1
                     continue
 
+                # ---- kind 7：HACD 存入合约（PayableHACD）----
+                #
+                # ⚠ 2026-12-12 补漏：原来只认 19 / 6 / 44，漏了 7 和 1。
+                #
+                #   这两类恰恰是**创建地址键的主要入口**：
+                #     kind=7  HACD 存入  → PayableHACD → 写 u:<addr>
+                #     kind=1  HAC 充值   → PayableHAC  → 写 u:<addr>
+                #
+                #   u:<addr> 是打包键 [bal:hac | due | lpt]，主网 34.7 天不续租
+                #   就物理删除 —— bal:hac / due / lpt 三样一次性丢失。
+                #
+                #   实测后果：只做过「存入 HACD」「充值 HAC」而从没调用过合约的
+                #   用户，完全不在 keeper 的续租清单里。它们不在 watched 里，
+                #   keeper 拿不到地址，也就不会去续租。
+                #
+                #   kind=7 的字段与 kind=6 相同（from / to / diamonds），
+                #   区别只在于 to 一定是合约。
+                if kind in (1, 7):
+                    to = a.get("to")
+                    if to and to in self._contract_set() and main:
+                        tag = "hacd_deposit" if kind == 7 else "hac_deposit"
+                        self._record(main, tag, height)
+                        self._record_contract_touch(main, to)
+                        per_fn.setdefault(main, {})
+                        per_fn[main][tag] = per_fn[main].get(tag, 0) + 1
+                    continue
+
                 # ---- kind 44：合约调用（原有逻辑）----
                 if kind != 44:
                     continue
