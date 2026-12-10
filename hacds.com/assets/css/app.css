@@ -654,3 +654,11 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
   .loan-table { font-size: 12px; }
   .loan-table th, .loan-table td { padding: 6px 6px; }
 }
+
+/* 熔断提示的两种状态（2026-12-12）：
+   真熔断 = 黄色警告；标志残留 = 蓝色说明 */
+.note.loan-paused.info {
+  border-left-color: var(--blue);
+  background: var(--blue-glow);
+}
+.note.loan-paused.info b { color: var(--blue); }

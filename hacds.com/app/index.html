@@ -276,6 +276,15 @@
           <input class="field-input mono" id="collAmt" type="text" placeholder="0" inputmode="decimal">
           <button class="btn btn-primary mt-4" id="btnCollateral" style="width:100%" data-i18n="app.addCollateral"></button>
           <p class="hint mt-3" style="font-size:12.5px;line-height:1.7" data-i18n="loan.collHint"></p>
+
+          <!-- 取回抵押（2026-12-12）——
+               合约里没有 loan_remove_collateral，抵押品只能通过「还清全部债务」
+               自动解锁回 due 配额。这不是界面缺功能，是合约的设计约束，
+               必须在这里讲清楚，否则用户会一直找「取回」按钮。 -->
+          <div class="note info mt-4" style="font-size:12.5px;line-height:1.8">
+            <b data-i18n="loan.collBackTitle"></b><br>
+            <span data-i18n="loan.collBackBody"></span>
+          </div>
         </div>
       </div>
 
