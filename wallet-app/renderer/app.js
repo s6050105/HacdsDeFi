@@ -1181,6 +1181,10 @@ const TX_META = {
   'hac-in':       { key: 'tx.hacIn',      icon: '↓', cls: 'in'  },
   'hac-out':      { key: 'tx.hacOut',     icon: '↑', cls: 'out' },
   'hac-recv':     { key: 'tx.hacRecv',    icon: '↓', cls: 'in'  },
+  /* 普通地址间转账（2026-12-11 补）——
+     索引器原来只认「与合约有关」的 HAC 转账，两个普通地址之间
+     的转账被丢弃，钱包里看不到自己的转出记录。 */
+  'hac-send':     { key: 'tx.hacSend',    icon: '→', cls: 'out' },
   'transfer-out': { key: 'tx.transferOut',icon: '→', cls: 'out' },
   'swap':         { key: 'tx.swap',       icon: '⇄', cls: 'swap'},
   'swap-buy':     { key: 'tx.swapBuy',    icon: '⇄', cls: 'swap'},
@@ -1194,6 +1198,13 @@ const TX_META = {
   'hacd-send':    { key: 'tx.hacdSend',   icon: '◆', cls: 'out' },
   'asset-in':     { key: 'tx.assetOut',   icon: '→', cls: 'out' },
   'asset-out':    { key: 'tx.assetIn',    icon: '←', cls: 'in'  },
+  /* 链上资产转账（2026-12-11 补）。
+     索引器原来完全不处理 kind=19，所以「从合约提现 hacds」这类记录
+     在钱包里永远看不到。现在有数据了，这里补上分类映射。 */
+  'ds-in':        { key: 'tx.dsIn',       icon: '←', cls: 'in'  },
+  'ds-out':       { key: 'tx.dsOut',      icon: '→', cls: 'out' },
+  'share-in':     { key: 'tx.shareIn',    icon: '←', cls: 'in'  },
+  'share-out':    { key: 'tx.shareOut',   icon: '→', cls: 'out' },
   'stake':        { key: 'tx.stake',      icon: '🔒', cls: 'out' },
   'unstake':      { key: 'tx.unstake',    icon: '🔓', cls: 'in'  },
   'claim':        { key: 'tx.claim',      icon: '💰', cls: 'in' },

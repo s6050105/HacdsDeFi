@@ -465,6 +465,92 @@ class TxIndex:
                     if va >= 0.0001:
                         out.append(dict(base, kind='hac-out', amount=amt or '', unit='HAC',
                                         counterparty=to))
+                else:
+                    # ⚠ 普通地址之间的 HAC 转账（2026-12-11 补）。
+                    #
+                    # 原来这里什么都不记 —— 上面的两个分支一个要求 to==合约、
+                    # 一个要求 main==合约，两个普通地址之间的转账两头都不满足，
+                    # 直接被丢掉了。
+                    #
+                    # 实测：地址 12xapCsTx... 有三笔「转给其他地址」的 HAC
+                    # 从钱包历史里凭空消失（807018 转 keeper 10 HAC、
+                    # 807453 转 113STzkQ 5 HAC 等）。
+                    #
+                    # 这不是合约事件，但钱包要展示自己的资金进出，一样得记。
+                    # `main` 是发起人：main==某人 → 他转出；他不等于双方时
+                    # 说明是别人的转账，与本条记录无关（actor 已记在 base 里）。
+                    # 阈值 0.01 HAC。
+                    #
+                    # 比 hac-recv 的 0.0001 高两个数量级 —— 普通地址间转账是全网的，
+                    # 链上有人用 0.00001 HAC 批量刷地址试探，全收进来会污染流水。
+                    # 实测 4400 块产出约 1300 条，绝大多数是 0.01 HAC 的批量浇水
+                    # （块 807348 一个块里就有十几笔），量虽大但金额区间清晰，
+                    # 保留它们可以看到完整的资金流向。
+                    if va >= 0.01:
+                        out.append(dict(base, kind='hac-send', amount=amt or '', unit='HAC',
+                                        counterparty=to))
+                continue
+
+            # ---- kind 17 / 18 / 19：链上资产转账（三种格式）----
+            #
+            # Hacash 把资产转账拆成三个 kind，字段不同：
+            #   kind 17  TransferAssetTo     {to,   asset}   只有收款方
+            #   kind 18  TransferAssetFrom   {from, asset}   只有付款方
+            #   kind 19  TransferAssetFromTo {from, to, asset}
+            #
+            # ⚠ 2026-12-11：原来三个都没处理。补的时候只加了 19，
+            #   实测还是漏 —— 地址 12xapCsTx... 转出 hacds 用的是 kind=17
+            #   （txbuild 默认走 To 格式），两笔预测性地没进索引。
+            #
+            #   识别方式：付款方 = from 字段，没有就用 tx.main_address；
+            #   收款方 = to 字段。这样三种格式都能统一处理。
+            #
+            # ⚠ 2026-12-11 补漏：原来 txindex 只处理 44 / 6 / 7 / 1，完全跳过了
+            #   资产转账。而「从合约提现 hacds 到钱包」正是 kind=19 ——
+            #   结果钱包交易历史里永远看不到提现记录。
+            #
+            #   实测：地址 12xapCsTx... 链上有 99,999,999 hacds 的资产余额
+            #   （从合约配额提现出来的），但 txlist 查出来只有「充值 300 HAC」
+            #   和「买入 hacds」两笔，提现那笔凭空消失。
+            #
+            #   注意与 hacds_indexer.py 的区别：
+            #     那边记的是**续租台账**（地址 → 是否要续租键）
+            #     这边记的是**交易流水**（钱包要展示的明细）
+            #   两者用的字段不同，不能互相替代 —— 之前只修了索引器，漏了 txindex。
+            if kind in (17, 18, 19):
+                # kind 17 没有 from → 付款方就是交易发起人
+                frm = a.get('from') or main or ''
+                to = a.get('to') or ''
+                ast = a.get('asset') or {}
+                try:
+                    serial = int(ast.get('serial') or 0)
+                except (TypeError, ValueError):
+                    serial = 0
+                # serial 4000 = hacds，4001 = HACDS-SHARE（金库股权）。
+                # 其它 serial 是别人的资产，与我们无关。
+                if serial not in (4000, 4001):
+                    continue
+                if serial == 4001:
+                    unit, cat_in, cat_out = 'HACDS-SHARE', 'share-in', 'share-out'
+                else:
+                    unit, cat_in, cat_out = 'hacds', 'ds-in', 'ds-out'
+
+                # 方向：from == 合约 → 从合约提出来（给我）；to == 合约 → 打进合约。
+                # 两个都不是合约时是普通地址间转账，同样要记（钱包需要看自己的进出）。
+                if frm == me:
+                    out.append(dict(base, kind=cat_out, amount=str(ast.get('amount') or ''),
+                                    unit=unit, counterparty=to))
+                elif to == me:
+                    out.append(dict(base, kind=cat_in, amount=str(ast.get('amount') or ''),
+                                    unit=unit, counterparty=me))
+                elif main == frm:
+                    # 我转给别人：记转出，对手方是收款地址
+                    out.append(dict(base, kind=cat_out, amount=str(ast.get('amount') or ''),
+                                    unit=unit, counterparty=to))
+                elif main == to:
+                    # 别人转给我
+                    out.append(dict(base, kind=cat_in, amount=str(ast.get('amount') or ''),
+                                    unit=unit, counterparty=frm))
                 continue
 
         return [r for r in out if r['hash'] and r['height']]

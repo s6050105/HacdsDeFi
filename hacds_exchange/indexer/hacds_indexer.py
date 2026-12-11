@@ -459,8 +459,24 @@ class Indexer:
                 #   实测后果：35 个股东用 asset-from-to 质押份额后，
                 #   索引器 watched 仍然是 0 → keeper 拿不到地址清单 →
                 #   地址键无人续租 → 10,000 块后全部过期（本链已发生 4 次）。
-                if kind == 19:
-                    frm = a.get("from")
+                # ---- kind 17 / 18 / 19：链上资产转账（三种格式）----
+                #
+                # ⚠ 2026-12-11 补漏：原来只认 19。
+                #   Hacash 把资产转账拆成三种：
+                #     kind 17  TransferAssetTo     {to,   asset}
+                #     kind 18  TransferAssetFrom   {from, asset}
+                #     kind 19  TransferAssetFromTo {from, to, asset}
+                #
+                #   txbuild 默认走 To 格式（kind=17），也就是**大多数客户端
+                #   转账都是 17**。只认 19 等于漏掉了绝大多数资产转账 ——
+                #   这些转账同样会触发合约钩子、创建 u:<addr> 键，
+                #   漏掉就意味着 keeper 不给这些地址续租。
+                #
+                #   实测：地址 12xapCsTx... 用 kind=17 转出 hacds，
+                #   索引器完全没记录，台账里也就没有这个动作。
+                if kind in (17, 18, 19):
+                    # kind 17 没有 from → 付款方就是交易发起人
+                    frm = a.get("from") or main
                     to = a.get("to")
                     ast = a.get("asset") or {}
                     serial = ast.get("serial")
