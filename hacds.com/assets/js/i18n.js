@@ -364,6 +364,9 @@
 
       'log.loadingHacdDetail': '正在读取 {n} 颗钻石的基因与评分…',
       'app.tabFund': '资金', 'app.tabXfer': '转账', 'app.tabTools': '工具',
+      // ---- 去中心化声明（2026-12-14）----
+      'sp.title': '本站不是单点。',
+      'sp.body': '本协议没有中心化服务器依赖，没有任何 Admin Key。hacds.com 仅仅是全球加速的 Web UI 之一。如果本站宕机、遭到审查或被黑客攻击，请立即下载我们开源的 PC 桌面客户端。只要 Hacash 主网还在出块，只要任何一个开源 PC 钱包在运行，合约的 Keeper 就会自动续租，兑换和借贷就永远畅通无阻。我们向您交付的不是一个网站，而是一个可以在任何服务器上复活的完整节点。',
       // ---- 交易历史（2026-12-12）----
       'tx.loading': '正在读取交易历史…',
       'tx.loadFail': '交易历史读取失败，请稍后重试。',
@@ -841,6 +844,9 @@
 
       'log.loadingHacdDetail': 'Loading genes and scores for {n} diamonds…',
       'app.tabFund': 'Funds', 'app.tabXfer': 'Transfers', 'app.tabTools': 'Tools',
+      // ---- No single point of failure (2026-12-14) ----
+      'sp.title': 'This site is not a single point of failure.',
+      'sp.body': 'The protocol has no centralised server dependency and no Admin Key. hacds.com is merely one globally accelerated web UI. If this site goes down, is censored, or is compromised, download our open-source PC desktop client immediately. As long as the Hacash mainnet keeps producing blocks and at least one open-source PC wallet is running, the contract keeper renews storage keys automatically and swaps and lending keep working. What we deliver is not a website, but a full node you can bring back to life on any server.',
       // ---- Transaction history (2026-12-12) ----
       'tx.loading': 'Loading transaction history…',
       'tx.loadFail': 'Failed to load transaction history. Please retry.',
@@ -1312,6 +1318,9 @@
 
       'log.loadingHacdDetail': '{n} elmas icin gen ve puan yukleniyor…',
       'app.tabFund': 'Fonlar', 'app.tabXfer': 'Transferler', 'app.tabTools': 'Araçlar',
+      // ---- Tek nokta ariza yok (2026-12-14) ----
+      'sp.title': 'Bu site tek bir ariza noktasi degildir.',
+      'sp.body': 'Protokolun merkezi sunucu bagimliligi ve Admin Key yoktur. hacds.com yalnizca kuresel olarak hizlandirilmis web arayuzlerinden biridir. Bu site coker, sansurlenir veya ele gecirilirse, hemen acik kaynakli PC masaustu istemcimizi indirin. Hacash ana agi blok uretmeye devam ettigi ve en az bir acik kaynakli PC cuzdani calistigi surece, kontrat keeper depolama anahtarlarini otomatik yeniler ve takas ile borclanma kesintisiz calisir. Size teslim ettigimiz sey bir web sitesi degil, herhangi bir sunucuda yeniden hayata dondurebileceginiz tam bir dugumdur.',
       // ---- Islem gecmisi (2026-12-12) ----
       'tx.loading': 'Islem gecmisi yukleniyor…',
       'tx.loadFail': 'Islem gecmisi yuklenemedi. Lutfen tekrar deneyin.',

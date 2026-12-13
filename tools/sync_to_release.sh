@@ -113,6 +113,8 @@ WHITELIST=(
   "hacds_exchange/indexer/hacds_indexer.service"
   "hacds_exchange/indexer/install-services.ps1"
   "hacds_exchange/indexer/服务器部署存档.md"
+  # 从源码重现项目的完整操作说明（2026-12-14）
+  "从源码重现项目.md"
   "hacds_exchange/indexer/部署说明-索引器.md"
   "hacds_exchange/indexer/部署说明-构建服务.md"
 

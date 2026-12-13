@@ -2,6 +2,22 @@
 
 hacds 是一套运行在 Hacash 主网上的 DeFi 协议，由一份 HVM 合约、一个链下索引器和一个冷热分离的钱包组成。
 
+## 本协议没有单点
+
+> 本协议没有中心化服务器依赖，没有任何 Admin Key。hacds.com 仅仅是全球加速的 Web UI 之一。
+> 如果本站宕机、遭到审查或被黑客攻击，请立即下载开源的 PC 桌面客户端。
+> 只要 Hacash 主网还在出块，只要任何一个开源 PC 钱包在运行，合约的 Keeper 就会自动续租，
+> 兑换和借贷就永远畅通无阻。我们向您交付的不是一个网站，而是一个可以在任何服务器上复活的完整节点。
+
+**这意味着**：
+
+- 官网只是入口之一，关掉它协议照常运行
+- 服务端（节点 / 索引器 / 构建服务 / keeper）全部开源，任何人都能自建
+- 合约没有任何管理员函数，我们也无法修改或关停它
+- Keeper 是无许可的 —— 任何人都能续租，维持协议运转
+
+参见 **[从源码重现项目](从源码重现项目.md)**。
+
 > **当前版本：#4000，已于 2026-11-18 部署主网。**
 > 旧版 #2000（铭文方案）与第一轮 #3000 均已停用，详见下方「历史版本」。
 > 旧版源码见 git 标签 [`v2000-legacy`](../../releases/tag/v2000-legacy)，仅供查阅。
@@ -10,11 +26,11 @@ hacds 是一套运行在 Hacash 主网上的 DeFi 协议，由一份 HVM 合约�
 
 | 端 | 文件 | 说明 |
 |---|---|---|
-| PC | `HacdsDeFi-Setup-0.4.4-x64.exe` | 安装版 |
-| PC | `HacdsDeFi-0.4.4-x64.exe` | 免安装版 |
-| Android | `HacdsDeFi-0.3.0-arm64.apk` | arm64，需允许安装未知来源 |
+| PC | `HacdsDeFi-Setup-<版本>-x64-fullnode.exe` | 安装版，内置全节点 |
+| PC | `HacdsDeFi-<版本>-x64-fullnode.exe` | 免安装版 |
+| Android | `HacdsDeFi-<版本>-arm64.apk` | arm64，需允许安装未知来源 |
 
-见 [Releases](../../releases/latest)。也可以从源码构建：
+具体版本号见 [Releases](../../releases/latest)。也可以从源码构建：
 
 ```bash
 cd wallet-app && npm install && npm start
