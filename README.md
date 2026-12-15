@@ -236,14 +236,26 @@ cd android-app
 > 基因读取走 ACTVIEW `hacd_number_batch` / `hacd_visual_gene_batch`
 > （早期文档里的 `hacd_info` 内置已不再使用，那部分是过时描述）。
 
+## 已修复的历史问题
+
+这几条曾是公开审计列出的短板，现已全部修复。保留记录，便于对照审计报告。
+
+| 问题 | 状态 | 修复方式 |
+|---|---|---|
+| 全链路明文 HTTP | ✅ 已修复 | 全部服务上 TLS；`http://` 强制 301 跳转 HTTPS。仅保留服务器内部的 `127.0.0.1` 回环明文（不出网卡） |
+| 官网无 CSP | ✅ 已修复 | 补完整 Content-Security-Policy：`default-src 'self'`、`frame-ancestors 'none'`、`object-src 'none'`、`upgrade-insecure-requests` |
+| Android 生物识别未绑定 Keystore | ✅ 已修复 | 主密钥 `setUserAuthenticationRequired(true)` + `CryptoObject(cipher)` 绑定，`setInvalidatedByBiometricEnrollment(true)`。Class 2（弱指纹）设备降级为无认证密钥并明确提示 —— 强行用强密钥会让私钥锁死在硬件里无法恢复 |
+| 索引器单线程 | ✅ 已修复 | 改 `ThreadingHTTPServer` + `BoundedSemaphore(16)` 并发上限。原先 `watchlist` 每地址串行 3 次 sandboxcall，最坏 4,050 秒，单个慢请求就能让 `/health` 失明 |
+
 ## 已知限制
 
-| 项 | 状态 |
+以下是**设计上的取舍**，不是待修项：
+
+| 项 | 说明 |
 |---|---|
-| 全链路明文 HTTP | 待服务端上 TLS |
-| 官网无 CSP | 待补 |
-| Android 生物识别未绑定 Keystore | P1，需改密钥生命周期 |
-| 索引器单线程 | 一条慢连接可占满，待改 ThreadingHTTPServer |
+| 合约不可升级 | 发现 bug 也改不了。这是「无管理员」的代价，也是信任的来源 |
+| 赎回一次一颗 | 存入可批量 200 颗，赎回只能 1 颗。批量赎回的逐颗溢价判断与失败回滚逻辑在不可升级合约里风险过高 |
+| hacds 无增发通道 | 总量固定 5,963,298,700,000,000，发行后永不增加 |
 
 ## 许可证
 
