@@ -160,12 +160,25 @@
    * 拿已经取好的行直接渲染（调用方需要复用同一份数据时用，
    * 比如交易页既要画列表又要算 24 小时汇总，不该拉两次）。
    */
+  /* 记住每次渲染用的原始数据与参数（2026-12-16）。
+     用途：切换语言时用同一份数据重绘，不必重新请求索引器。
+     key 用 host 元素本身（WeakMap），避免给 DOM 挂属性。 */
+  const lastRender = new WeakMap();
+
+  /* 跟踪需要随语言切换重绘的宿主容器（2026-12-16）。
+     用数组而不是 WeakSet，因为要遍历。 */
+  const trackedHosts = [];
+
   function renderRows(host, rawRows, opts) {
     if (!host) return;
     opts = opts || {};
     const scope = opts.scope || 'all';
     const pageKey = opts.pageKey || (host.id || 'default');
     const allowed = SCOPE[scope];
+
+    // 存下来供语言切换时重绘
+    lastRender.set(host, { rows: rawRows, opts: { scope, pageKey } });
+    if (!trackedHosts.includes(host)) trackedHosts.push(host);
 
     // 排除运维类（all 视图里仍然可能混进来）
     let rows = (rawRows || []).filter(r => !OPS.includes(r.kind));
@@ -292,5 +305,38 @@
       `</div>`;
   }
 
-  window.HacdsTxHistory = { render, renderRows, render24h, fetch: fetchList };
+  /**
+   * 语言切换后重绘所有已渲染过的列表（2026-12-16）。
+   *
+   * 为什么需要：app.js 的 langchange 处理器只重绘它自己管的元素，
+   * 交易历史是 txhistory.js 独立渲染的，不在那份清单里 ——
+   * 结果就是切到英文后，列表标题和分类还是中文。
+   *
+   * 这里用 renderRows 存下的数据重画，不重新请求索引器。
+   */
+  function relocalizeAll() {
+    for (const host of trackedHosts) {
+      const saved = lastRender.get(host);
+      if (!saved) continue;
+      try { renderRows(host, saved.rows, saved.opts); } catch (e) { /* 单个失败不影响其它 */ }
+    }
+  }
+
+
+  window.HacdsTxHistory = {
+    render, renderRows, render24h, fetch: fetchList,
+    relocalizeAll,
+  };
+
+  /* 语言切换时自动重绘 */
+  window.addEventListener('langchange', () => {
+    // 收集当前页面上仍然存活的宿主
+    const live = [];
+    for (const h of trackedHosts) {
+      if (h && h.isConnected && lastRender.has(h)) live.push(h);
+    }
+    trackedHosts.length = 0;
+    trackedHosts.push(...live);
+    relocalizeAll();
+  });
 })();
