@@ -48,7 +48,12 @@ die()  { printf '%s✘ %s%s\n' "$RED" "$*" "$RST" >&2; exit 1; }
 # 后者是官网页面而非文档本体，发布树 Whitepaper/ 是给阅读者下载的纯文档目录。
 declare -A MAP=(
   ["hacds.com/whitepaper"]="hacds.com/whitepaper Whitepaper"
-  ["HacdsDeFi-README.md"]="README.md"
+  # 2026-12-16：README 改为三语，英文版作主页。
+  #   README.en.md → README.md（GitHub 首页默认展示）
+  #   README.zh.md → README.zh.md（中文）
+  #   README.tr.md → README.tr.md（土耳其语）
+  # 三者互链，语言导航在文件开头。
+  ["README.en.md"]="README.md"
 )
 
 # 映射到下列目标目录时，跳过这些文件名（正则，匹配 basename）
@@ -60,8 +65,9 @@ ALIAS_SKIP="Whitepaper:(^index\.html$|\.py$)"
 WHITELIST=(
   # 顶层
   "LICENSE"
-  "HacdsDeFi-README.md"
   "README.en.md"
+  "README.zh.md"
+  "README.tr.md"
   "SHA256SUMS.txt"
   # 全节点更新清单（2026-12-09）：钱包启动时比对它决定是否下载新节点。
   # 放在仓库根，发布后通过 raw.githubusercontent 提供给客户端兜底。
