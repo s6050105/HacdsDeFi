@@ -49,6 +49,26 @@
 
   /* ---------- 日志 ---------- */
 
+  /**
+   * HTML 转义（2026-12-16 补）。
+   *
+   * ⚠ 这个函数在 app.js 里被用了 18 次，却从来没定义过 ——
+   *   所有调用点（全是 renderVaultPanel 里的模板字符串）都会抛
+   *   ReferenceError: esc is not defined。
+   *
+   *   之所以一直没暴露：renderVaultPanel 此前几乎没被真正调用过
+   *   （refreshVault 的成功路径只在「当前就在金库页签」时才渲染），
+   *   错误被 catch 吞掉，界面停在 HTML 占位符上，看着像「一直在加载」。
+   *
+   *   实现与 txhistory.js / hacd-ui.js 保持一致：四个字符全转，
+   *   因为返回值既进文本节点也进属性值。
+   */
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
   function log(msg, kind) {
     const box = $('#appLog');
     const line = document.createElement('div');
@@ -99,11 +119,13 @@
     }
     try {
       const a = await W.getWallet();
-      if (a) enterApp(a);
+      if (a) await enterApp(a);
     } catch (e) {
       // 未授权：停在欢迎页
     }
   });
+
+
 
   function bindUI() {
     // ⚠ 必须声明在最前面。
@@ -136,7 +158,18 @@
            这样其它页签能把首屏空间让给当前功能。 */
         document.body.dataset.tab = S.tab;
 
-        if (S.tab === 'vault') { refreshVault().then(renderVaultPanel); }
+        /* 2026-12-16：切到金库页签时立即渲染一次（用当前缓存状态），
+           再触发刷新。原来只写 refreshVault().then(renderVaultPanel) ——
+           如果 refreshVault 内部因任何原因没有 resolve/reject（比如挂住），
+           .then 永远不会执行，面板就停在 HTML 的占位符上。
+           先渲染一次至少能让用户看到「正在加载 + 诊断信息」。 */
+        if (S.tab === 'vault') {
+          try { renderVaultPanel(); } catch (e) { /* 首渲失败不影响后续 */ }
+          refreshVault().then(renderVaultPanel).catch(() => {
+            window.__vaultFailed = window.__vaultFailed || 'refreshVault rejected';
+            try { renderVaultPanel(); } catch (e) {}
+          });
+        }
         if (S.tab === 'home') { loadHistory(); }
       });
     });
@@ -239,6 +272,8 @@
     $('#connected').classList.remove('hidden');
     $('#btnConnect').textContent = API.shortAddr(addr);
     $('#acctAddr').textContent = addr;
+    /* 金库与主刷新并行，不等 refreshAll 完成 */
+    scheduleVaultRefresh();
     await refreshAll();
     loadHistory();
   }
@@ -307,10 +342,24 @@
   async function refreshAll() {
     if (!S.addr) return;
     try {
+      /* ⚠ 加超时保护（2026-12-16）。
+         原来 Promise.all 里任一请求挂住（网络黑洞、连接半开），
+         await 就永久阻塞 —— refreshAll 后面的 renderUserPosition、
+         refreshVault 全都不执行，金库面板永远停在占位符上。
+         用户看到的就是「三项数据都正常、金库永远加载中」。
+
+         API 内部的 get() 有 12s AbortController，但 protocolState
+         会并发发 20+ 个 sandboxcall，其中某个挂住时整体就卡了。
+         这里再套一层 20s 硬超时兜底。 */
+      const withTimeout = (p, ms, label) => Promise.race([
+        p,
+        new Promise((_, rej) => setTimeout(
+          () => rej(new Error(label + ' 超时 ' + ms + 'ms')), ms)),
+      ]);
       const [ov, us, pr] = await Promise.all([
-        API.balance(S.addr),
-        API.userState(S.addr),
-        API.protocolState(S.addr),
+        withTimeout(API.balance(S.addr), 20000, 'balance'),
+        withTimeout(API.userState(S.addr), 20000, 'userState'),
+        withTimeout(API.protocolState(S.addr), 25000, 'protocolState'),
       ]);
       S.overview = ov; S.user = us; S.proto = pr;
 
@@ -403,8 +452,23 @@
     } catch (e) {
       log(t('log.refreshFail') + errMsg(e), 'err');
     }
-    // 金库数据单独拉：它依赖合约 B，失败不影响主面板
+    /* 金库数据单独拉：它依赖合约 B，失败不影响主面板。
+       ⚠ 2026-12-16：这行原来在 try/catch 之后，但只要上面 await 挂住
+         就永远执行不到。现在改为在 enterApp 里独立触发，见下。 */
     refreshVault().catch(() => {});
+  }
+
+  /**
+   * 金库刷新（独立入口，2026-12-16）。
+   *
+   * 为什么不放在 refreshAll 末尾：refreshAll 里 Promise.all 三个请求，
+   * 任一挂住就整条链阻塞 —— 实测用户看到「资产、协议状态都显示了，
+   * 但金库永远正在加载」，就是卡在这里。
+   *
+   * 这里用 setTimeout(0) 让它和主刷新并行，互不阻塞。
+   */
+  function scheduleVaultRefresh() {
+    setTimeout(() => { refreshVault().catch(() => {}); }, 0);
   }
 
   /**
@@ -500,6 +564,7 @@
         stale: false,
       };
       S.vaultAt = now;
+      window.__vaultFailed = '';
       updateVaultTab();
       if (S.tab === 'vault') renderVaultPanel();
     } catch (e) {
@@ -508,8 +573,22 @@
       //   的 bug 完整吞掉，股东只看到页签消失、控制台一片安静，排查了很久。
       //   任何吞掉异常的兜底都要至少写一条 warn。
       console.warn('[vault] 刷新失败，页签将隐藏：', e && e.message ? e.message : e);
+      /* 2026-12-16：用户反馈面板一直卡在「正在读取金库数据…」。
+         这里补上失败细节 —— 光是 message 看不出卡在哪一步，
+         串行 8 个调用，任何一个挂了都会走到这里。 */
+      window.__vaultFailed = e && e.message ? e.message : String(e);
+      console.warn('[vault] 失败详情:', {
+        name: e && e.name, message: e && e.message,
+        addr: S.addr, vaultAddr: VAULT_ADDR,
+      });
       S.vault = null;
       updateVaultTab();
+      /* 2026-12-16：失败时也要渲染一次。
+         原来只 updateVaultTab()，面板里的占位符「正在读取金库数据…」
+         原样留着 —— 用户永远看到加载中，看不出是失败。
+         renderVaultPanel 在 S.vault 为 null 但 __vaultFailed 有值时
+         会显示错误原因。 */
+      renderVaultPanel();
     }
   }
 
@@ -533,7 +612,19 @@
       return;
     }
     if (!d) {
-      $('#vaultHoldings').innerHTML = `<span class="muted">${esc(t('vault.loading'))}</span>`;
+      /* 2026-12-16：把诊断直接画在页面上。
+         用户环境打不开控制台（Mac Safari/Firefox 默认藏起来了），
+         所以不能只往 console 写 —— 必须让状态在界面上可见。
+         等这个 bug 收口后，这段缩回纯文案。 */
+      const failed = window.__vaultFailed || '';
+      const html = failed
+        ? `<span style="color:var(--amber)">${esc(t('vault.loadFail'))}</span>` +
+          `<br><span class="muted" style="font-size:11px">${esc(failed)}</span>`
+        : `<span class="muted">${esc(t('vault.loading'))}</span>`;
+      ['#vaultHoldings', '#vaultDividendBody', '#vaultGlobal'].forEach(sel => {
+        const el = $(sel);
+        if (el) el.innerHTML = html;
+      });
       return;
     }
 

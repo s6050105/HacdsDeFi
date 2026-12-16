@@ -398,6 +398,7 @@
       // ---- 金库分红（2026-11-18）----
       'app.tabVault': '金库分红',
       'vault.loading': '正在读取金库数据…',
+      'vault.loadFail': '金库数据读取失败',
       'vault.staleData': '数据可能不是最新（最近一次刷新失败），显示的是上次的结果。',
       'vault.holdings': '我的权益',
       'vault.walletHolds': '钱包持有',
@@ -876,6 +877,7 @@
       // ---- Vault dividends (2026-11-18) ----
       'app.tabVault': 'Vault',
       'vault.loading': 'Loading vault data…',
+      'vault.loadFail': 'Failed to load vault data',
       'vault.staleData': 'Data may be out of date (last refresh failed) — showing the previous result.',
       'vault.holdings': 'My stake',
       'vault.walletHolds': 'In wallet',
@@ -1350,6 +1352,7 @@
       // ---- Kasa temettuleri (2026-11-18) ----
       'app.tabVault': 'Kasa',
       'vault.loading': 'Kasa verileri yukleniyor…',
+      'vault.loadFail': 'Kasa verileri yuklenemedi',
       'vault.staleData': 'Veriler guncel olmayabilir (son yenileme basarisiz) — onceki sonuc gosteriliyor.',
       'vault.holdings': 'Payim',
       'vault.walletHolds': 'Cuzdanda',
