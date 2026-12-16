@@ -114,8 +114,19 @@
    * @param {boolean} pickable 是否能勾选（合约池的钻石不可勾选）
    */
   function cardHtml(item, picked, pickable) {
+    /* 数据缺失时不画图，直接给一个可读的占位（2026-12-16）。
+       原来无论有没有基因都调 CreateDiamondImageTagSVG，
+       基因是空串时那个函数返回 "<p>error imgstuffhex length</p>" ——
+       一句对用户毫无意义的内部提示。 */
     let svg = '';
-    try { svg = window.CreateDiamondImageTagSVG(item.visual_gene, 96); } catch (e) { svg = ''; }
+    if (item.missing || !item.visual_gene) {
+      svg = '<div class="hc-missing" style="width:96px;height:96px;display:flex;' +
+            'align-items:center;justify-content:center;font-size:11px;' +
+            'color:var(--text-faint);background:var(--bg-elev);border-radius:8px;">' +
+            '数据缺失</div>';
+    } else {
+      try { svg = window.CreateDiamondImageTagSVG(item.visual_gene, 96); } catch (e) { svg = ''; }
+    }
     const check = pickable === false
       ? ''
       : '<div class="hc-check' + (picked ? ' on' : '') + '" data-check="1"></div>';

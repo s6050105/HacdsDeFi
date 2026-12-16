@@ -1310,7 +1310,9 @@
       // 与「我的钻石」一样：光有名字画不出图，必须补详情
       const details = await API.diamondDetails(names);
       const byName = new Map((details || []).map(d => [d.name, d]));
-      S.poolDetail = names.map(n => byName.get(n) || { name: n, number: 0, visual_gene: '' });
+      /* 拿不到详情的钻石标 missing，渲染时显示「数据缺失」而不是画个空图。
+         常见原因不是网络问题，而是名字非法（Hacash 只有 16 个合法字母）。 */
+      S.poolDetail = names.map(n => byName.get(n) || { name: n, number: 0, visual_gene: '', missing: true });
       renderPool();
       log(t('log.poolCount', names.length), 'ok');
     } catch (e) {

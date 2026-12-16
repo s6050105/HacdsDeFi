@@ -71,16 +71,49 @@
     return b.diamonds;
   }
 
-  /** HACD 详情（名字 → 基因/编号），用于本地算分 */
+  /**
+   * HACD 详情（名字 → 基因/编号），用于本地算分。
+   *
+   * ⚠ 必须分片（2026-12-16）。
+   *
+   * 索引器的 /api/diamond/details 硬限制 `len(names) <= 200`，超过直接 400。
+   * 而前端原来是一次性把池内全部名字传过去 —— 池子涨到 276 颗后，
+   * 整个请求被拒，details 变成 undefined，调用方只能退化成
+   * `{number: 0, visual_gene: ''}`，于是**所有钻石**都画不出图、
+   * 详情显示「error imgstuffhex length」。
+   *
+   * 症状容易误判成「Mac 上不显示」，其实是池子长大的必然结果。
+   *
+   * 分片大小取 100：留足余量，同时并发不宜过多（索引器对节点有并发闸门）。
+   */
+  const DETAIL_CHUNK = 100;
+
   async function diamondDetails(names) {
     if (!names || !names.length) return [];
     const base = CFG.useLocal ? CFG.localNode : CFG.apiBase;
-    const r = await fetch(base + '/api/diamond/details', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ names }),
-    }).then(x => x.json());
-    return r.list || [];
+
+    const chunks = [];
+    for (let i = 0; i < names.length; i += DETAIL_CHUNK) {
+      chunks.push(names.slice(i, i + DETAIL_CHUNK));
+    }
+
+    /* 串行而不是 Promise.all：索引器后面要逐颗查节点，
+       并发太多反而慢，还可能撞到它自己的并发上限。 */
+    const out = [];
+    for (const part of chunks) {
+      try {
+        const r = await fetch(base + '/api/diamond/details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ names: part }),
+        }).then(x => x.json());
+        if (r && Array.isArray(r.list)) out.push(...r.list);
+      } catch (e) {
+        /* 单批失败不影响其它批 —— 拿到的照样能画，缺的走兜底 */
+        console.warn('[diamondDetails] 批次失败:', e && e.message);
+      }
+    }
+    return out;
   }
 
   /* ---------- 协议状态（#4000） ---------- */
