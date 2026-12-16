@@ -1419,9 +1419,11 @@
    */
   function renderPool() {
     const grid = $('#poolHacdGrid');
+    const filter = $('#poolFilter');
     const list = S.poolDetail || [];
     if (!grid) return;
     if (!list.length) {
+      if (filter) filter.innerHTML = '';
       grid.innerHTML = '<div class="dim" style="font-size:13px;grid-column:1/-1">'
         + window.I18N.t('app.poolEmpty') + '</div>';
       return;
@@ -1429,7 +1431,20 @@
     const items = list.map(x => typeof x === 'string'
       ? window.HacdUI.enrich({ name: x, number: 0, visual_gene: '' })
       : window.HacdUI.enrich(x));
-    grid.innerHTML = items.map(i => window.HacdUI.cardHtml(i, false, false)).join('');
+
+    // 筛选栏（2026-12-17）：与「我的钻石」同一套维度，状态独立（key='pool'）
+    if (filter) {
+      filter.innerHTML = window.HacdUI.buildFilterBar(items, renderPool, 'pool');
+      window.HacdUI.wireFilterBar(filter, renderPool, 'pool');
+    }
+
+    const shown = window.HacdUI.applyFilter(items, 'pool');
+    if (!shown.length) {
+      grid.innerHTML = '<div class="dim" style="font-size:13px;grid-column:1/-1">'
+        + window.I18N.t('hacd.noMatch') + '</div>';
+      return;
+    }
+    grid.innerHTML = shown.map(i => window.HacdUI.cardHtml(i, false, false)).join('');
     grid.querySelectorAll('.hacd-card').forEach(el => {
       el.addEventListener('click', () => {
         const n = el.dataset.name;

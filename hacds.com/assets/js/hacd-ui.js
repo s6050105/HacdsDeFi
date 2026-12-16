@@ -26,11 +26,25 @@
   }
 
   const STATE = {
-    shape: '',      // 形状筛选
-    style: '',      // 样式/颜色筛选
-    min: '',        // 最低分
+    shape: '',      // 形状筛选（我的钻石）
+    style: '',      // 样式/颜色筛选（我的钻石）
+    min: '',        // 最低分（我的钻石）
     sort: 'scoreDesc',
-    sel: null,      // 当前查看详情的钻石名
+    sel: null,      // 当前查看详情的钻石名（全局共用，只用于详情高亮）
+  };
+  // 合约池的筛选状态单独存（2026-12-17），否则调左边会把右边筛选也改掉。
+  const STATE_POOL = {
+    shape: '',
+    style: '',
+    min: '',
+    sort: 'scoreDesc',
+    sel: null,
+  };
+  const stateOf = key => (key === 'pool' ? STATE_POOL : STATE);
+  // 文案：优先走 i18n，缺失时回退中文（hacd-ui.js 也可能被独立引用）
+  const tt = (k, fb) => {
+    const v = window.I18N && window.I18N.t ? window.I18N.t(k) : '';
+    return v && v !== k ? v : fb;
   };
 
   /** 给一颗钻石补齐评分维度 */
@@ -45,61 +59,74 @@
     });
   }
 
-  /** 渲染筛选栏。数据变化时返回筛选后的列表。 */
-  function buildFilterBar(items, onChange) {
+  /**
+   * 渲染筛选栏（我的钻石 / 合约池共用，2026-12-17）。
+   * @param {string} key 'mine'（默认）| 'pool' —— 决定状态与控件 id 前缀
+   */
+  function buildFilterBar(items, onChange, key) {
+    key = key === 'pool' ? 'pool' : 'mine';
+    const st = stateOf(key);
+    const pfx = key === 'pool' ? 'pf' : 'hf';
     const shapes = [...new Set(items.map(i => i.dims.shapes))].sort();
     const styles = [...new Set(items.map(i => i.dims.styles_or_color))].sort();
-    const opt = (arr, sel) => '<option value="">全部</option>' +
-      arr.map(v => `<option value="${v}"${v === sel ? ' selected' : ''}>${v}</option>`).join('');
-    const sopt = (v, lk) => `<option value="${v}"${STATE.sort === v ? ' selected' : ''}>${lk}</option>`;
+    const opt = (arr, sel) => '<option value="">' + esc(tt('hacd.all', '全部')) + '</option>' +
+      arr.map(v => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
+    const sopt = (v, lk) => `<option value="${v}"${st.sort === v ? ' selected' : ''}>${esc(lk)}</option>`;
 
     return `
       <div class="hacd-filter-bar">
-        形状 <select id="hfShape">${opt(shapes, STATE.shape)}</select>
-        样式 <select id="hfStyle">${opt(styles, STATE.style)}</select>
-        最低分 <input id="hfMin" style="width:64px" value="${STATE.min}" placeholder="0">
-        排序 <select id="hfSort">
-          ${sopt('scoreDesc', '分数 高→低')}
-          ${sopt('scoreAsc', '分数 低→高')}
-          ${sopt('numAsc', '编号 小→大')}
-          ${sopt('numDesc', '编号 大→小')}
-          ${sopt('name', '名称')}
+        ${esc(tt('hacd.filterShape', '形状'))} <select id="${pfx}Shape">${opt(shapes, st.shape)}</select>
+        ${esc(tt('hacd.filterStyle', '样式'))} <select id="${pfx}Style">${opt(styles, st.style)}</select>
+        ${esc(tt('hacd.filterMin', '最低分'))} <input id="${pfx}Min" style="width:64px" value="${esc(st.min)}" placeholder="0">
+        ${esc(tt('hacd.sortBy', '排序'))} <select id="${pfx}Sort">
+          ${sopt('scoreDesc', tt('hacd.sortScore', '分数 高→低'))}
+          ${sopt('scoreAsc', tt('hacd.sortScoreAsc', '分数 低→高'))}
+          ${sopt('numAsc', tt('hacd.sortNum', '编号 小→大'))}
+          ${sopt('numDesc', tt('hacd.sortNumDesc', '编号 大→小'))}
+          ${sopt('name', tt('hacd.sortName', '名称'))}
         </select>
-        <button class="btn btn-ghost btn-xs" id="hfClear">清除</button>
+        <button class="btn btn-ghost btn-xs" id="${pfx}Clear">${esc(tt('hacd.clear', '清除'))}</button>
       </div>`;
   }
 
-  function wireFilterBar(root, rerender) {
-    const g = id => root.querySelector(id);
-    const bind = (sel, key) => {
-      const el = g(sel);
-      if (el) el.onchange = () => { STATE[key] = el.value; rerender(); };
+  function wireFilterBar(root, rerender, key) {
+    key = key === 'pool' ? 'pool' : 'mine';
+    const st = stateOf(key);
+    const pfx = key === 'pool' ? 'pf' : 'hf';
+    const g = id => root.querySelector('#' + pfx + id);
+    const bind = (id, prop) => {
+      const el = g(id);
+      if (el) {
+        el.onchange = () => { st[prop] = el.value; rerender(); };
+      }
     };
-    bind('#hfShape', 'shape');
-    bind('#hfStyle', 'style');
-    bind('#hfMin', 'min');
-    bind('#hfSort', 'sort');
-    const clr = g('#hfClear');
+    bind('Shape', 'shape');
+    bind('Style', 'style');
+    bind('Min', 'min');
+    bind('Sort', 'sort');
+    const clr = g('Clear');
     if (clr) clr.onclick = () => {
-      STATE.shape = STATE.style = STATE.min = '';
-      STATE.sort = 'scoreDesc';
+      st.shape = st.style = st.min = '';
+      st.sort = 'scoreDesc';
       rerender();
     };
   }
 
-  /** 应用筛选与排序 */
-  function applyFilter(items) {
+  /** 应用筛选与排序（key 可选，默认 mine） */
+  function applyFilter(items, key) {
+    const st = stateOf(key === 'pool' ? 'pool' : 'mine');
+    const minNum = st.min === '' ? NaN : Number(st.min);
     let out = items.filter(i =>
-      (!STATE.shape || i.dims.shapes === STATE.shape) &&
-      (!STATE.style || i.dims.styles_or_color === STATE.style) &&
-      (!STATE.min || i.score >= Number(STATE.min)));
+      (!st.shape || i.dims.shapes === st.shape) &&
+      (!st.style || i.dims.styles_or_color === st.style) &&
+      (!isFinite(minNum) || (i.score != null && i.score >= minNum)));
     const cmp = {
-      scoreDesc: (a, b) => b.score - a.score,
-      scoreAsc:  (a, b) => a.score - b.score,
+      scoreDesc: (a, b) => (b.score == null ? -1 : b.score) - (a.score == null ? -1 : a.score),
+      scoreAsc:  (a, b) => (a.score == null ? -1 : a.score) - (b.score == null ? -1 : b.score),
       numAsc:    (a, b) => Number(a.number) - Number(b.number),
       numDesc:   (a, b) => Number(b.number) - Number(a.number),
-      name:      (a, b) => a.name.localeCompare(b.name),
-    }[STATE.sort] || ((a, b) => b.score - a.score);
+      name:      (a, b) => (a.name || '').localeCompare(b.name || ''),
+    }[st.sort] || ((a, b) => (b.score == null ? -1 : b.score) - (a.score == null ? -1 : a.score));
     return out.sort(cmp);
   }
 
@@ -145,6 +172,7 @@
   window.HacdUI = {
     enrich, buildFilterBar, wireFilterBar, applyFilter, cardHtml,
     get state() { return STATE; },
+    get poolState() { return STATE_POOL; },
   };
 })();
 // ============================================================================
