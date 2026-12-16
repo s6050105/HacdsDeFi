@@ -9,78 +9,49 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span data-i18n="app.title">HacdsDeFi 控制台</span> <span class="ver">v0.3</span>
-    <span class="slogan" data-i18n="app.slogan">冷热共用钱包 + DeFi 控制台</span></div>
-  <div class="net">
-    <label><span data-i18n="net.node">节点</span> <input id="node" spellcheck="false"></label>
-    <label><span data-i18n="net.indexer">索引器</span> <input id="indexer" spellcheck="false" placeholder="http://…:8124"></label>
-    <label><span data-i18n="net.contract">合约</span> <input id="contract" spellcheck="false"></label>
-    <button id="saveNet" class="ghost" data-i18n="net.save">保存</button>
-    <button id="pingNet" class="ghost" data-i18n="net.ping">检测</button>
-    <!-- 节点来源徽章（2026-12-10）
-         放在顶栏而不是 #unlockedView —— 未解锁时也要能看到本地节点状态，
-         否则用户不知道自动切换到底有没有生效。 -->
-    <span id="nodeBadge" class="node-badge is-remote" hidden></span>
-    <span class="zoomctl" title="UI zoom">
-      <button id="zoomOut" class="ghost" data-i18n-title="zoom.out" title="缩小">−</button>
-      <span id="zoomVal" class="muted">100%</span>
-      <button id="zoomIn" class="ghost" data-i18n-title="zoom.in" title="放大">+</button>
-      <button id="zoomReset" class="ghost" data-i18n-title="zoom.reset" title="重置">⟲</button>
-    </span>
-    <select id="langSel" title="Language">
-      <option value="zh-CN">简体中文</option>
-      <option value="en">English</option>
-      <option value="tr">Türkçe</option>
-    </select>
-  </div>
-</header>
 
-<section class="acct">
-  <div id="lockedView">
-    <span class="muted" data-i18n="acct.locked">钱包未解锁</span>
-    <button id="btnCreate" class="primary" data-i18n="acct.create">创建钱包</button>
-    <button id="btnImport" data-i18n="acct.import">导入钱包</button>
-    <button id="btnOpen" data-i18n="acct.open">打开钱包文件…</button>
-    <button id="btnWalletMgr" class="ghost" data-i18n="acct.mgr">钱包管理</button>
-    <button id="pickKey" class="ghost" data-i18n="acct.useKey">用外部私钥文件</button>
+<!-- 左侧栏（2026-12-17 UI 优化：横排页签 → 左侧栏；与参考钱包一致，按 DeFi 控制台功能分组） -->
+<aside class="sidebar" id="sidebar">
+  <div class="side-brand">
+    <span class="side-logo">HacdsDeFi</span>
+    <span class="ver">v0.4.8</span>
   </div>
-  <div id="unlockedView" hidden>
-    <span class="chip">🔓</span>
-    <span id="addr" class="addr clickable" title="点击切换钱包地址">—</span>
-    <span class="grow"></span>
-    <button id="btnRefresh" class="ghost" data-i18n="acct.refresh">刷新资产</button>
-    <button id="btnExportKey" class="ghost" data-i18n="acct.exportKey">导出私钥</button>
-    <button id="btnLock" class="ghost" data-i18n="acct.lockOut">锁定</button>
+  <nav class="sidenav" id="sidenav"></nav>
+  <div class="side-foot">
+    <button class="side-conn" id="sideConn" title="">
+      <span class="side-conn-dot" id="sideConnDot"></span>
+      <span class="side-conn-txt" id="sideConnTxt">—</span>
+    </button>
+    <div class="side-conn-sub" id="sideConnSub"></div>
   </div>
-</section>
+</aside>
 
-<!-- 首区：资产总览 + 协议状态（解锁后显示） -->
-<section class="overview" id="overview" hidden>
-  <div class="ov-card" id="ovAssets">
-    <div class="ov-title"><button class="ov-toggle" id="ovAssetsTgl" aria-expanded="true">▾</button><span data-i18n="ov.assets">资产总览</span></div>
-    <div class="ov-body">
-      <div class="asset-grid" id="assetGrid"></div>
-      <div class="ov-note" id="assetNote"></div>
+<!-- 右侧主区 -->
+<div class="shell">
+
+  <!-- 顶栏：页面标题 + 全局动作（刷新/锁定/设置） -->
+  <header class="topbar">
+    <div class="topbar-title">
+      <span id="pageTitle" class="page-title">—</span>
+      <span class="topbar-sub" id="pageSub"></span>
     </div>
-  </div>
-  <div class="ov-card" id="ovProto">
-    <div class="ov-title"><button class="ov-toggle" id="ovProtoTgl" aria-expanded="true">▾</button><span data-i18n="ov.protocol">协议状态</span></div>
-    <div class="ov-body">
-      <div class="proto-grid" id="protoGrid"></div>
+    <div class="topbar-actions">
+      <!-- 账户区（解锁后显示） -->
+      <div id="unlockedView" hidden>
+        <span id="addr" class="addr clickable" title="点击切换钱包地址">—</span>
+        <button id="btnRefresh" class="ghost" data-i18n="acct.refresh">刷新资产</button>
+        <button id="btnLock" class="ghost" data-i18n="acct.lockOut">锁定</button>
+      </div>
+      <!-- 未解锁：快捷入口（创建/导入/打开）放主区锁定页，顶栏只给「打开钱包」 -->
+      <div id="lockedView">
+        <button id="btnOpenTop" class="ghost" data-i18n="acct.open">打开钱包文件…</button>
+      </div>
+      <button id="btnSettings" class="ghost" data-i18n="tab.settings">设置</button>
     </div>
-  </div>
-  <div class="ov-card" id="ovLoan" hidden>
-    <div class="ov-title"><button class="ov-toggle" id="ovLoanTgl" aria-expanded="true">▾</button><span data-i18n="ov.loan">借贷状态</span><span class="ov-tag" data-i18n="loan.ltvTag">50% 抵押率</span></div>
-    <div class="ov-body">
-      <div class="proto-grid" id="loanGrid"></div>
-    </div>
-  </div>
-</section>
+  </header>
 
-<nav class="tabs" id="tabs"></nav>
-
-<main id="panels"></main>
+  <!-- 主内容区 -->
+  <main id="panels"></main>
 
 <!-- HACD 收藏：左网格 + 右详情栏 -->
 <!-- HACD 双卡布局（2026-11-11 与网页端统一）
@@ -170,6 +141,109 @@
   </div>
 </section>
 
+  <!-- 设置页（从顶栏/账户栏迁入：网络配置、语言、缩放、导出私钥、日志） -->
+  <section class="page" id="settingsPage" hidden>
+    <div class="settings-grid">
+      <div class="card">
+        <div class="card-hd" data-i18n="settings.net">节点与合约</div>
+        <p class="desc" data-i18n="settings.netDesc">修改后需点击「保存」生效。</p>
+        <div class="net-form">
+          <label><span data-i18n="net.node">节点</span> <input id="node" spellcheck="false"></label>
+          <label><span data-i18n="net.indexer">索引器</span> <input id="indexer" spellcheck="false" placeholder="http://…:8124"></label>
+          <label><span data-i18n="net.contract">合约</span> <input id="contract" spellcheck="false"></label>
+        </div>
+        <div class="row">
+          <button id="saveNet" class="primary" data-i18n="net.save">保存</button>
+          <button id="pingNet" class="ghost" data-i18n="net.ping">检测</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd" data-i18n="settings.ui">界面</div>
+        <div class="info-rows">
+          <div class="info-row">
+            <span data-i18n="settings.lang">语言</span>
+            <select id="langSel" title="Language">
+              <option value="zh-CN">简体中文</option>
+              <option value="en">English</option>
+              <option value="tr">Türkçe</option>
+            </select>
+          </div>
+          <div class="info-row">
+            <span data-i18n="settings.zoom">界面缩放</span>
+            <span class="zoomctl">
+              <button id="zoomOut" class="ghost" data-i18n-title="zoom.out" title="缩小">−</button>
+              <span id="zoomVal" class="muted">100%</span>
+              <button id="zoomIn" class="ghost" data-i18n-title="zoom.in" title="放大">+</button>
+              <button id="zoomReset" class="ghost" data-i18n-title="zoom.reset" title="重置">⟲</button>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd" data-i18n="settings.wallet">钱包</div>
+        <div id="lockedView2">
+          <p class="desc" data-i18n="acct.locked">钱包未解锁</p>
+          <div class="row">
+            <button id="btnCreate" class="primary" data-i18n="acct.create">创建钱包</button>
+            <button id="btnImport" class="ghost" data-i18n="acct.import">导入钱包</button>
+            <button id="btnOpen" class="ghost" data-i18n="acct.open">打开钱包文件…</button>
+            <button id="btnWalletMgr" class="ghost" data-i18n="acct.mgr">钱包管理</button>
+            <button id="pickKey" class="ghost" data-i18n="acct.useKey">用外部私钥文件</button>
+          </div>
+        </div>
+        <div id="unlockedView2" hidden>
+          <div class="row">
+            <button id="btnWalletMgr2" class="ghost" data-i18n="acct.mgr">钱包管理</button>
+            <button id="btnExportKey" class="ghost" data-i18n="acct.exportKey">导出私钥</button>
+          </div>
+        </div>
+        <div class="row">
+          <button id="btnLogOpen" class="ghost" data-i18n="settings.openLog">查看日志</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 交易预览 -->
+  <section class="preview" id="preview" hidden>
+    <div class="pv-head">
+      <b id="pvLabel">—</b>
+      <button id="pvCopy" class="ghost" data-i18n="btn.copyHex">复制 hex</button>
+      <button id="pvSave" class="ghost" data-i18n="btn.save">保存…</button>
+      <button id="pvCheck" class="ghost" data-i18n="btn.check">校验</button>
+      <button id="pvTranslate" class="ghost" data-i18n="btn.translate">翻译</button>
+      <button id="pvSend" class="primary" data-i18n="btn.broadcast">广播</button>
+      <button id="pvClose" class="ghost" data-i18n="btn.close">关闭</button>
+    </div>
+    <div class="meta">
+      <span><span data-i18n="pv.bytes">字节</span> <b id="pvBytes">—</b></span>
+      <span><span data-i18n="pv.fee">手续费</span> <b id="pvFee">—</b></span>
+      <span><span data-i18n="pv.digest">摘要</span> <code id="pvDigest">—</code></span>
+      <span id="pvSelf" class="ok"></span>
+    </div>
+    <div id="pvFeeNote" class="feenote" hidden></div>
+    <textarea id="pvHex" readonly spellcheck="false"></textarea>
+    <div id="pvTrans" class="readout" hidden></div>
+  </section>
+
+  <!-- 日志抽屉（按需查看；默认隐藏，设置里或出错提示点开） -->
+  <section class="logwrap" id="logwrap" hidden>
+    <div class="log-resize" id="logResize" aria-hidden="true"></div>
+    <div class="loghead">
+      <span data-i18n="log.title">日志</span>
+      <span class="grow"></span>
+      <button id="clearLog" class="ghost" data-i18n="log.clear">清空</button>
+      <button id="logClose" class="ghost">✕</button>
+    </div>
+    <div id="log" class="log"></div>
+  </section>
+
+</div><!-- /.shell -->
+
+
+
 <!-- 交易详情弹窗（2026-12-10）-->
 <div class="modal" id="txModal" hidden>
   <div class="modal-box" style="max-width:520px">
@@ -203,39 +277,6 @@
     </div>
   </div>
 </div>
-
-<!-- 交易预览 -->
-<section class="preview" id="preview" hidden>
-  <div class="pv-head">
-    <b id="pvLabel">—</b>
-    <button id="pvCopy" class="ghost" data-i18n="btn.copyHex">复制 hex</button>
-    <button id="pvSave" class="ghost" data-i18n="btn.save">保存…</button>
-    <button id="pvCheck" class="ghost" data-i18n="btn.check">校验</button>
-    <button id="pvTranslate" class="ghost" data-i18n="btn.translate">翻译</button>
-    <button id="pvSend" class="primary" data-i18n="btn.broadcast">广播</button>
-    <button id="pvClose" class="ghost" data-i18n="btn.close">关闭</button>
-  </div>
-  <div class="meta">
-    <span><span data-i18n="pv.bytes">字节</span> <b id="pvBytes">—</b></span>
-    <span><span data-i18n="pv.fee">手续费</span> <b id="pvFee">—</b></span>
-    <span><span data-i18n="pv.digest">摘要</span> <code id="pvDigest">—</code></span>
-    <span id="pvSelf" class="ok"></span>
-  </div>
-  <div id="pvFeeNote" class="feenote" hidden></div>
-  <textarea id="pvHex" readonly spellcheck="false"></textarea>
-  <div id="pvTrans" class="readout" hidden></div>
-</section>
-
-<section class="logwrap" id="logwrap">
-  <div class="log-resize" id="logResize" data-i18n-title="log.resize" title="拖动调整日志高度"></div>
-  <div class="loghead">
-    <button class="ov-toggle" id="logTgl" aria-expanded="true" data-i18n-title="ui.collapse" title="折叠/展开">▾</button>
-    <span data-i18n="log.title">日志</span>
-    <span class="grow"></span>
-    <button id="clearLog" class="ghost" data-i18n="log.clear">清空</button>
-  </div>
-  <div id="log" class="log"></div>
-</section>
 
 <!-- 官方 HACD 图样库（HIP-5，与 explorer 同源） -->
 <script src="vendor/diamondsvgimg.js"></script>

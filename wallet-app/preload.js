@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('api', {
   contractCall: (req) => ipcRenderer.invoke('contract:call', req),
 
   // 通用
+  // 客户端版本号（来自 package.json / app.getVersion()），供顶栏显示，避免 UI 写死版本漂移
+  appVersion: () => ipcRenderer.invoke('app:version'),
   httpGet: (req) => ipcRenderer.invoke('http:get', req),
   loadCfg: () => ipcRenderer.invoke('cfg:load'),
   saveCfg: (cfg) => ipcRenderer.invoke('cfg:save', cfg),

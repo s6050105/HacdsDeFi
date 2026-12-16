@@ -45,9 +45,13 @@ function binDir() {
   return path.join(__dirname, 'bin');
 }
 function txbuildPath() {
-  const p = path.join(binDir(), 'hacds_txbuild.exe');
-  if (!fs.existsSync(p)) throw new Error('找不到 hacds_txbuild.exe: ' + p);
-  return p;
+  // 跨平台（2026-12-17 Mac 版支持）：Windows 用 hacds_txbuild.exe，macOS/Linux 用无扩展名。
+  const names = process.platform === 'win32' ? ['hacds_txbuild.exe'] : ['hacds_txbuild', 'hacds_txbuild.exe'];
+  for (const n of names) {
+    const p = path.join(binDir(), n);
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('找不到 hacds_txbuild（bin 目录: ' + binDir() + '）');
 }
 
 // ---- 配置持久化（存 userData，不碰项目目录）----
@@ -109,6 +113,30 @@ function migrateCfg(c) {
   //    强制改回服务器会让他的本地环境突然失效。
   if (!c.node) { c.node = NODE_DEFAULT; changed = true; }
   if (!c.indexer) { c.indexer = INDEXER_DEFAULT; changed = true; }
+
+  // ④ 老版钱包残留的**外部明文 http** 节点配置 → 重置为 HTTPS 默认（2026-12-16）。
+  //    老客户端默认节点是 http://43.251.101.101:8082 / :8124 这类公网明文地址。
+  //    新版端点校验（endpointAllowed）只放行 https 外链，http 只留给内置本地服务
+  //    （127.0.0.1 固定端口）。但配置一旦落盘就永久覆盖代码默认值，且第 ③ 步
+  //    "缺失才补"不会覆盖已有值 —— 于是升级后节点仍指向被拒绝的明文 http，
+  //    界面只表现为"查询失败"，用户看不出是老配置残留。
+  //    这里按**非法形态**（外部明文 http / 非法 URL）清理，保留用户手填的 https
+  //    自建节点和本地节点，不强改。
+  for (const key of ['node', 'indexer']) {
+    const def = (key === 'indexer') ? INDEXER_DEFAULT : NODE_DEFAULT;
+    const v = c[key];
+    if (typeof v !== 'string' || !v.trim()) continue;
+    let u;
+    try { u = new URL(v.trim()); } catch {
+      c[key] = def; changed = true; continue;   // 非法 URL 也纠正回默认
+    }
+    // 内置本地服务（127.0.0.1 固定端口）与显式调试回环：保留
+    if (isLocalServiceOrigin(u)) continue;
+    const loopback = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(u.hostname);
+    if (loopback && ALLOW_LOOPBACK) continue;
+    // 外部明文 http（老版残留）→ 重置为 https 默认
+    if (u.protocol === 'http:') { c[key] = def; changed = true; }
+  }
 
   if (changed) {
     try { fs.writeFileSync(cfgFile(), JSON.stringify(c, null, 2)); } catch { /* 只读环境忽略 */ }
@@ -548,6 +576,11 @@ function handle(channel, fn) {
 }
 
 handle('cfg:load', () => loadCfg());
+
+// 客户端版本号：直接读 package.json（electron 的 app.getVersion()），作为 UI 显示的
+// 唯一来源。此前 renderer/index.html 里写死 v0.3，发版改了 package.json 却漏改 UI，
+// 导致顶栏显示版本与实际发布版本不一致。渲染层启动时来取，杜绝再次漂移。
+handle('app:version', () => app.getVersion());
 
 // ⚠ cfg:save 不能让渲染层随意改 node/indexer（2026-11-12 审计 C-H4）。
 //

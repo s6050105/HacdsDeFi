@@ -44,7 +44,9 @@ const http = require('http');
 /* ---------- 默认配置 ---------- */
 
 // 节点可执行文件名（与官方发布包一致）
-const NODE_EXE = 'hacash_fullnode_windows.exe';
+// 跨平台（2026-12-17 Mac 版支持）：Windows 用 hacash_fullnode_windows.exe，
+// macOS/Linux 用 hacash_fullnode（官方各平台发布包的文件名）。
+const NODE_EXE = process.platform === 'win32' ? 'hacash_fullnode_windows.exe' : 'hacash_fullnode';
 
 const PORTS = {
   node: 8082,       // 全节点 RPC
@@ -546,7 +548,7 @@ class LocalNodeManager {
     this.log('[local] 启动构建服务…');
     this._setState({ build: 'starting' });
 
-    const txbuild = this.binPath('hacds_txbuild.exe');
+    const txbuild = this.binPath(process.platform === 'win32' ? 'hacds_txbuild.exe' : 'hacds_txbuild');
     const args = [script,
       '--node', 'http://127.0.0.1:' + PORTS.node,
       '--host', '127.0.0.1',

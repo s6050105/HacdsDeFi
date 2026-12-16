@@ -1,6 +1,6 @@
 {
   "name": "hacds-defi-wallet",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "HacdsDeFi 可视化控制台 —— HACD 兑换 hacds、AMM、借贷、HAC 存取",
   "main": "main.js",
   "author": "HacdsDeFi",
@@ -80,6 +80,30 @@
       ],
       "language": "2052",
       "artifactName": "HacdsDeFi-Setup-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "build/icon.icns",
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "HacdsDeFi-${version}-${arch}-mac.${ext}",
+      "category": "public.app-category.finance",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extraResources": [
+        {
+          "from": "build/extra/services",
+          "to": "services",
+          "filter": [
+            "*.py"
+          ]
+        }
+      ]
     }
   }
 }
