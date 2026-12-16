@@ -146,43 +146,8 @@
       loadHistory(true).catch(() => {});
     });
 
-    // Tabs
-    $$('.tab').forEach(b => {
-      b.addEventListener('click', () => {
-        S.tab = b.dataset.tab;
-        $$('.tab').forEach(x => x.classList.toggle('on', x === b));
-        $$('.panel').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== b.dataset.tab));
-        /* 总览只在首页显示（2026-12-12）。
-           资产条和协议状态条是全局的（在页签之上），不随 panel 切换，
-           所以用 body 属性 + CSS 控制显隐，避免每页重复写一份。
-           这样其它页签能把首屏空间让给当前功能。 */
-        document.body.dataset.tab = S.tab;
-
-        /* 2026-12-16：切到金库页签时立即渲染一次（用当前缓存状态），
-           再触发刷新。原来只写 refreshVault().then(renderVaultPanel) ——
-           如果 refreshVault 内部因任何原因没有 resolve/reject（比如挂住），
-           .then 永远不会执行，面板就停在 HTML 的占位符上。
-           先渲染一次至少能让用户看到「正在加载 + 诊断信息」。 */
-        if (S.tab === 'vault') {
-          try { renderVaultPanel(); } catch (e) { /* 首渲失败不影响后续 */ }
-          refreshVault().then(renderVaultPanel).catch(() => {
-            window.__vaultFailed = window.__vaultFailed || 'refreshVault rejected';
-            try { renderVaultPanel(); } catch (e) {}
-          });
-        }
-        if (S.tab === 'home') { loadHistory(); }
-      });
-    });
-
-    // 首页快捷入口
-    $$('[data-go]').forEach(b => {
-      b.addEventListener('click', () => {
-        const tab = b.dataset.go;
-        const t2 = document.querySelector(`.tab[data-tab="${tab}"]`);
-        if (t2) t2.click();
-      });
-    });
-
+    // 侧栏导航（2026-12-17 UI 优化：原横排 .tab 改为左侧栏 .side-item）
+    bindNav();
     // Swap
     $('#swapIn').addEventListener('input', updateSwapQuote);
     $('#swapFlip').addEventListener('click', () => {
@@ -254,6 +219,91 @@
     $('#redeemName').addEventListener('input', updateRedeemCost);
   }
 
+  /* ---------- 侧栏导航 / 页面标题 / 历史页（2026-12-17 UI 优化） ---------- */
+
+  /** 侧栏切页：唯一入口（侧栏项、页面内跳转都走这里）。 */
+  function goTab(id) {
+    if (!id) return;
+    const items = $$(".side-item");
+    const btn = items.find(x => x.dataset.tab === id);
+    if (!btn) return;
+    // 隐藏项（如金库）不允许切过去
+    if (btn.classList.contains("hidden")) return;
+    S.tab = id;
+    items.forEach(x => x.classList.toggle("on", x === btn));
+    $$(".panel").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== id));
+    document.body.dataset.tab = id;
+    const title = $("#pageTitle");
+    if (title) title.textContent = btn.dataset.i18n ? t(btn.dataset.i18n) : btn.textContent;
+    if (id === "home") loadHistory();
+    if (id === "history") loadHistoryPage();
+    // 金库：先渲染缓存，再刷新（原逻辑保留，2026-12-16 修「一直加载中」）。
+    if (id === "vault") {
+      try { renderVaultPanel(); } catch (e) { /* 首渲失败不影响后续 */ }
+      refreshVault().then(renderVaultPanel).catch(() => {
+        window.__vaultFailed = window.__vaultFailed || "refreshVault rejected";
+        try { renderVaultPanel(); } catch (e) {}
+      });
+    }
+  }
+
+  /** 绑定侧栏项 + 首页快捷入口。 */
+  function bindNav() {
+    $$(".side-item").forEach(b => {
+      if (b.dataset.navBound) return;
+      b.dataset.navBound = "1";
+      b.addEventListener("click", () => goTab(b.dataset.tab));
+    });
+    $$("[data-go]").forEach(b => {
+      if (b.dataset.goBound) return;
+      b.dataset.goBound = "1";
+      b.addEventListener("click", () => goTab(b.dataset.go));
+    });
+    // 首屏标题（连接后也能立即显示）
+    const cur = $(".side-item.on");
+    const title = $("#pageTitle");
+    if (cur && title) title.textContent = cur.dataset.i18n ? t(cur.dataset.i18n) : cur.textContent;
+  }
+
+  /** 交易记录页（我的全部流水 + 分类切换）。 */
+  let _histPageLoaded = false;
+  async function loadHistoryPage(force) {
+    const H = window.HacdsTxHistory;
+    if (!H || !S.addr) return;
+    if (_histPageLoaded && !force) return;
+    _histPageLoaded = true;
+    const seg = $("#histSeg");
+    if (seg) {
+      $$("#histSeg [data-hscope]").forEach(b => {
+        if (b.dataset.bound) return;
+        b.dataset.bound = "1";
+        b.addEventListener("click", () => {
+          $$("#histSeg [data-hscope]").forEach(x => x.classList.toggle("on", x === b));
+          S.histScope = b.dataset.hscope;
+          loadHistoryPage(true);
+        });
+      });
+    }
+    const host = $("#historyTxList");
+    if (!host) return;
+    const scope = S.histScope || "all";
+    try {
+      const allowed = scope === "swap" ? "swap,swap-buy,swap-sell,lp-add,lp-remove,lp-claim"
+                    : scope === "hacd" ? "hacd-in,hacd-out,hacd-recv,hacd-send" : "";
+      const rows = await H.fetch({ limit: 200, kind: allowed, actor: S.addr });
+      H.renderRows(host, rows, { scope, pageKey: "history" });
+    } catch (e) {
+      host.innerHTML = '<div class="muted">' + t("tx.loadFail") + "</div>";
+    }
+  }
+
+  /** 侧栏底部连接状态。 */
+  function setSideConn(ok) {
+    const d = $("#sideConnDot"), txt = $("#sideConnTxt");
+    if (d) d.className = "side-conn-dot" + (ok ? " is-on" : "");
+    if (txt) txt.textContent = t(ok ? "app.connected2" : "app.notConnected2");
+  }
+
   /* ---------- 连接 ---------- */
 
   async function doConnect() {
@@ -272,10 +322,13 @@
     $('#connected').classList.remove('hidden');
     $('#btnConnect').textContent = API.shortAddr(addr);
     $('#acctAddr').textContent = addr;
+    document.body.classList.add('is-connected');
+    setSideConn(true);
     /* 金库与主刷新并行，不等 refreshAll 完成 */
     scheduleVaultRefresh();
     await refreshAll();
     loadHistory();
+    if (S.tab === 'history') loadHistoryPage();
   }
 
   /* ---------- 交易历史（2026-12-12）----------
@@ -592,9 +645,9 @@
     }
   }
 
-  /** 更新页签的显隐与金色圆点。 */
+  /** 更新侧栏金库项的显隐与金色圆点（2026-12-17：页签→侧栏项）。 */
   function updateVaultTab() {
-    const btn = document.querySelector('[data-tab="vault"]');
+    const btn = document.querySelector('.side-item[data-tab="vault"]');
     if (!btn) return;
     const vis = vaultVisible();
     btn.classList.toggle('hidden', !vis);

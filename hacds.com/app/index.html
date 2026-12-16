@@ -6,9 +6,9 @@
 <title>App — hacds</title>
 <meta name="description" content="hacds DeFi 控制台：兑换、流动性、借贷、HACD 赎回。">
 <link rel="icon" href="/assets/img/hacds_icon_32.png">
-<link rel="stylesheet" href="/assets/css/design-tokens.css?v=1796862175">
-<link rel="stylesheet" href="/assets/css/main.css?v=1796862175">
-<link rel="stylesheet" href="/assets/css/app.css?v=1796862175">
+<link rel="stylesheet" href="/assets/css/design-tokens.css?v=1797445677">
+<link rel="stylesheet" href="/assets/css/main.css?v=1797445677">
+<link rel="stylesheet" href="/assets/css/app.css?v=1797445677">
 </head>
 <body>
 
@@ -30,7 +30,38 @@
   </div>
 </nav>
 
-<main class="wrap app-main">
+<main class="app-shell" id="appShell">
+
+  <!-- 左侧栏导航（2026-12-17 UI 优化：横排 tabs → 左侧栏，与 PC 钱包一致） -->
+  <aside class="sidebar" id="sidebar">
+    <div class="side-brand">
+      <img src="/assets/img/hacds_icon_64.png" alt="">
+      <span>hacds</span>
+    </div>
+    <nav class="sidenav" id="sidenav">
+      <div class="side-group" data-i18n="nav.groupWallet">钱包</div>
+      <button class="side-item on" data-tab="home" data-i18n="app.tabHome">概览</button>
+      <button class="side-item" data-tab="proto" data-i18n="app.tabProto">协议</button>
+      <button class="side-item" data-tab="xfer" data-i18n="app.tabXfer">转账</button>
+      <button class="side-item" data-tab="history" data-i18n="app.tabHistory">交易记录</button>
+      <div class="side-group" data-i18n="nav.groupDefi">DeFi</div>
+      <button class="side-item" data-tab="swap" data-i18n="app.tabSwap">兑换</button>
+      <button class="side-item" data-tab="liquidity" data-i18n="app.tabLiquidity">流动性</button>
+      <button class="side-item" data-tab="hacd" data-i18n="app.tabHacd">HACD</button>
+      <button class="side-item" data-tab="loan" data-i18n="app.tabLoan">借贷</button>
+      <button class="side-item" data-tab="fund" data-i18n="app.tabFund">资金</button>
+      <button class="side-item vault hidden" data-tab="vault" data-i18n="app.tabVault">金库分红</button>
+      <div class="side-group" data-i18n="nav.groupSystem">系统</div>
+      <button class="side-item" data-tab="tools" data-i18n="app.tabTools">工具</button>
+    </nav>
+    <div class="side-foot">
+      <span class="side-conn-dot" id="sideConnDot"></span>
+      <span class="side-conn-txt" id="sideConnTxt" data-i18n="app.notConnected2">未连接</span>
+    </div>
+  </aside>
+
+  <div class="app-main-col">
+
 
   <!-- 未连接 -->
   <div id="notConnected" class="app-empty">
@@ -49,87 +80,26 @@
   <!-- 已连接 -->
   <div id="connected" class="hidden">
 
-    <!-- 账户条 -->
-    <div class="acct-bar">
-      <div class="acct-info">
-        <div class="acct-label" data-i18n="app.account"></div>
-        <div class="acct-addr mono-sm" id="acctAddr">—</div>
+    <header class="app-titlebar">
+      <span class="page-title" id="pageTitle"></span>
+      <div class="titlebar-actions">
+        <span class="acct-addr mono-sm" id="acctAddr">—</span>
+        <button class="btn btn-ghost btn-sm" id="btnRefresh" data-i18n="app.refresh"></button>
       </div>
-      <div class="acct-balances" id="acctBalances">
-        <div class="bal-item">
-          <div class="bal-k">HAC</div>
-          <div class="bal-v" id="balHac">—</div>
-        </div>
-        <div class="bal-item">
-          <div class="bal-k">hacds</div>
-          <div class="bal-v" id="balDs">—</div>
-        </div>
-        <!-- 合约内两项（2026-12-12 用户要求补齐）——
-             钱包里的 HAC 和合约里的 HAC 积分是两笔账，充值进合约后
-             钱包余额变小、积分变大，不显示会让人以为钱丢了。 -->
-        <div class="bal-item">
-          <div class="bal-k" data-i18n="app.contractHac">Contract HAC</div>
-          <div class="bal-v" id="balHacIn">—</div>
-        </div>
-        <div class="bal-item">
-          <div class="bal-k" data-i18n="app.claimableDs">Claimable hacds</div>
-          <div class="bal-v" id="balDsDue">—</div>
-        </div>
-        <div class="bal-item">
-          <div class="bal-k">HACD</div>
-          <div class="bal-v" id="balHacd">—</div>
-        </div>
-        <div class="bal-item">
-          <div class="bal-k" data-i18n="app.contractHacd">Contract HACD</div>
-          <div class="bal-v" id="balPool">—</div>
-        </div>
-      </div>
-      <button class="btn btn-ghost btn-sm" id="btnRefresh" data-i18n="app.refresh"></button>
-    </div>
-
-    <!-- 协议状态 -->
-    <div class="proto-strip" id="protoStrip">
-      <!-- hacds 流通三件套放在最前面（2026-12-12 用户要求）。
-           池里那 2393 亿 hacds 容易被误当成全部流通量，先讲清楚账再谈池价。 -->
-      <div class="proto-item proto-item-hl" title="总量 − 池内 − 已销毁">
-        <span class="pk" data-i18n="circ.circulating"></span>
-        <span class="pv circ-v" id="circDs">—</span>
-      </div>
-      <div class="proto-item">
-        <span class="pk" data-i18n="circ.minted"></span>
-        <span class="pv" id="mintedDs">—</span>
-      </div>
-      <div class="proto-item">
-        <span class="pk" data-i18n="circ.burned"></span>
-        <span class="pv circ-burn" id="burnedDs">—</span>
-      </div>
-
-      <div class="proto-item"><span class="pk" data-i18n="app.poolPrice"></span><span class="pv" id="pPrice">—</span></div>
-      <div class="proto-item"><span class="pk" data-i18n="app.poolHac"></span><span class="pv" id="pHac">—</span></div>
-      <div class="proto-item"><span class="pk" data-i18n="app.poolDs"></span><span class="pv" id="pDs">—</span></div>
-      <div class="proto-item"><span class="pk" data-i18n="app.lpTotal"></span><span class="pv" id="pLp">—</span></div>
-      <div class="proto-item"><span class="pk" data-i18n="app.utilization"></span><span class="pv" id="pUtil">—</span></div>
-      <div class="proto-item"><span class="pk" data-i18n="app.hacdCoverage"></span><span class="pv" id="pCov">—</span></div>
-      <div class="proto-item" title="合约内部积分 / 真实链上余额"><span class="pk" data-i18n="app.backing"></span><span class="pv" id="pBacking">—</span></div>
-    </div>
-
-    <!-- Tab 导航 -->
-    <div class="tabs" id="tabs">
-      <button class="tab on" data-tab="home" data-i18n="app.tabHome"></button>
-      <button class="tab" data-tab="hacd" data-i18n="app.tabHacd"></button>
-      <button class="tab" data-tab="swap" data-i18n="app.tabSwap"></button>
-      <button class="tab" data-tab="liquidity" data-i18n="app.tabLiquidity"></button>
-      <button class="tab" data-tab="loan" data-i18n="app.tabLoan"></button>
-      <button class="tab" data-tab="fund" data-i18n="app.tabFund"></button>
-      <button class="tab" data-tab="xfer" data-i18n="app.tabXfer"></button>
-      <!-- 金库分红：动态显示（持有 3001 或已质押 > 0 时才出现），见 app.js vaultVisible() -->
-      <button class="tab vault hidden" data-tab="vault" data-i18n="app.tabVault"></button>
-      <button class="tab" data-tab="tools" data-i18n="app.tabTools"></button>
-    </div>
-
+    </header>
     <!-- 首页（2026-12-12）——
          资产总览 / 协议状态 / 借贷状态只在首页出现，其它页签让出空间给当前功能。 -->
+    <!-- 概览（2026-12-17 UI 优化：原账户条 6 项搬到 KPI，协议条搬到「协议」页） -->
     <section class="panel" data-panel="home">
+      <div class="kpi-grid">
+        <div class="kpi"><div class="k-name">HAC</div><div class="k-val" id="balHac">—</div></div>
+        <div class="kpi kpi-gold"><div class="k-name" data-i18n="app.claimableDs"></div><div class="k-val" id="balDsDue">—</div></div>
+        <div class="kpi kpi-green"><div class="k-name">hacds</div><div class="k-val" id="balDs">—</div></div>
+        <div class="kpi"><div class="k-name" data-i18n="app.contractHac"></div><div class="k-val" id="balHacIn">—</div></div>
+        <div class="kpi"><div class="k-name">HACD</div><div class="k-val" id="balHacd">—</div></div>
+        <div class="kpi"><div class="k-name" data-i18n="app.contractHacd"></div><div class="k-val" id="balPool">—</div></div>
+      </div>
+
       <div class="home-quick" id="homeQuick">
         <button class="home-q" data-go="swap"><span class="home-q-icon">⇄</span><span data-i18n="home.qSwap"></span></button>
         <button class="home-q" data-go="hacd"><span class="home-q-icon">◆</span><span data-i18n="home.qRedeem"></span></button>
@@ -140,6 +110,50 @@
       <div class="card" style="margin-top:14px">
         <div class="card-hd" data-i18n="tx.recent"></div>
         <div class="tx-list" id="homeRecent"><div class="muted" data-i18n="tx.loading"></div></div>
+      </div>
+    </section>
+
+    <!-- 协议状态（2026-12-17 独立页：流通通缩 / AMM 池子 / 覆盖率与储备） -->
+    <section class="panel hidden" data-panel="proto">
+      <div class="proto-groups">
+        <div class="proto-group">
+          <div class="pg-title"><span data-i18n="proto.gFlow"></span></div>
+          <div class="proto-grid">
+            <div class="proto-row proto-row-hl"><span class="k" data-i18n="circ.circulating"></span><span class="v v-green" id="circDs">—</span></div>
+            <div class="proto-row proto-row-hl"><span class="k" data-i18n="circ.minted"></span><span class="v" id="mintedDs">—</span></div>
+            <div class="proto-row proto-row-hl"><span class="k" data-i18n="circ.burned"></span><span class="v v-red" id="burnedDs">—</span></div>
+          </div>
+        </div>
+        <div class="proto-group">
+          <div class="pg-title"><span data-i18n="proto.gAmm"></span></div>
+          <div class="proto-grid">
+            <div class="proto-row"><span class="k" data-i18n="app.poolPrice"></span><span class="v" id="pPrice">—</span></div>
+            <div class="proto-row"><span class="k" data-i18n="app.poolHac"></span><span class="v" id="pHac">—</span></div>
+            <div class="proto-row"><span class="k" data-i18n="app.poolDs"></span><span class="v" id="pDs">—</span></div>
+            <div class="proto-row"><span class="k" data-i18n="app.lpTotal"></span><span class="v" id="pLp">—</span></div>
+            <div class="proto-row"><span class="k" data-i18n="app.utilization"></span><span class="v" id="pUtil">—</span></div>
+          </div>
+        </div>
+        <div class="proto-group">
+          <div class="pg-title"><span data-i18n="proto.gReserve"></span></div>
+          <div class="proto-grid">
+            <div class="proto-row"><span class="k" data-i18n="app.hacdCoverage"></span><span class="v" id="pCov">—</span></div>
+            <div class="proto-row" title="合约内部积分 / 真实链上余额"><span class="k" data-i18n="app.backing"></span><span class="v" id="pBacking">—</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 交易记录（2026-12-17 独立页：我的全部流水 + 分类切换） -->
+    <section class="panel hidden" data-panel="history">
+      <div class="card">
+        <div class="card-hd" data-i18n="app.tabHistory"></div>
+        <div class="seg" id="histSeg">
+          <button class="on" data-hscope="all" data-i18n="history.all"></button>
+          <button data-hscope="swap" data-i18n="tx.poolTitle"></button>
+          <button data-hscope="hacd" data-i18n="tx.hacdTitle"></button>
+        </div>
+        <div class="tx-list" id="historyTxList"><div class="muted" data-i18n="tx.loading"></div></div>
       </div>
     </section>
 
@@ -638,19 +652,21 @@
     </section>
 
     <!-- 日志 -->
+    <!-- 日志 -->
     <div class="app-log" id="appLog"></div>
   </div>
+  </div><!-- /.app-main-col -->
 </main>
 
-<script src="/assets/js/config.js?v=1796862175"></script>
-<script src="/assets/js/i18n.js?v=1796862175"></script>
-<script src="/assets/js/diamondsvgimg.js?v=1796862175"></script>
-<script src="/assets/js/diamond-score.js?v=1796862175"></script>
-<script src="/assets/js/api.js?v=1796862175"></script>
-<script src="/assets/js/hacd-ui.js?v=1796862175"></script>
-<script src="/assets/js/wallet.js?v=1796862175"></script>
-<script src="/assets/js/txbuild.js?v=1796862175"></script>
-<script src="/assets/js/txhistory.js?v=1796862175"></script>
-<script src="/assets/js/app.js?v=1796862175"></script>
+<script src="/assets/js/config.js?v=1797445677"></script>
+<script src="/assets/js/i18n.js?v=1797445677"></script>
+<script src="/assets/js/diamondsvgimg.js?v=1797445677"></script>
+<script src="/assets/js/diamond-score.js?v=1797445677"></script>
+<script src="/assets/js/api.js?v=1797445677"></script>
+<script src="/assets/js/hacd-ui.js?v=1797445677"></script>
+<script src="/assets/js/wallet.js?v=1797445677"></script>
+<script src="/assets/js/txbuild.js?v=1797445677"></script>
+<script src="/assets/js/txhistory.js?v=1797445677"></script>
+<script src="/assets/js/app.js?v=1797445677"></script>
 </body>
 </html>

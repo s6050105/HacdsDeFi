@@ -384,6 +384,12 @@
       'tx.loan': '借款', 'tx.repay': '还款', 'tx.claim': '领取', 'tx.other': '合约交互',
       'tx.recent': '最近活动', 'tx.poolTitle': '流动性池交易历史', 'tx.hacdTitle': '合约池存取记录',
       'app.tabHome': '首页',
+
+      'nav.groupWallet': '钱包', 'nav.groupDefi': 'DeFi', 'nav.groupSystem': '系统',
+      'app.tabProto': '协议', 'app.tabHistory': '交易记录',
+      'app.notConnected2': '未连接', 'app.connected2': '已连接',
+      'proto.gFlow': '流通与通缩', 'proto.gAmm': 'AMM 池子', 'proto.gReserve': '覆盖率与储备',
+      'history.all': '全部',
       // ---- hacds 流通三件套 ----
       'circ.title': 'hacds 流通量',
       'circ.circulating': '实际流通 hacds',
@@ -865,6 +871,12 @@
       'tx.loan': 'Borrow', 'tx.repay': 'Repay', 'tx.claim': 'Claim', 'tx.other': 'Contract call',
       'tx.recent': 'Recent activity', 'tx.poolTitle': 'Pool trade history', 'tx.hacdTitle': 'Pool HACD deposits',
       'app.tabHome': 'Home',
+
+      'nav.groupWallet': 'Wallet', 'nav.groupDefi': 'DeFi', 'nav.groupSystem': 'System',
+      'app.tabProto': 'Protocol', 'app.tabHistory': 'History',
+      'app.notConnected2': 'Not connected', 'app.connected2': 'Connected',
+      'proto.gFlow': 'Supply & burn', 'proto.gAmm': 'AMM pool', 'proto.gReserve': 'Coverage & reserves',
+      'history.all': 'All',
       'circ.title': 'hacds circulating supply',
       'circ.circulating': 'Circulating hacds',
       'circ.circulatingNote': 'excludes pool and burned',
@@ -1340,6 +1352,12 @@
       'tx.loan': 'Borclan', 'tx.repay': 'Geri ode', 'tx.claim': 'Talep et', 'tx.other': 'Kontrat cagrisi',
       'tx.recent': 'Son islemler', 'tx.poolTitle': 'Havuz islem gecmisi', 'tx.hacdTitle': 'Havuz HACD yatirimlari',
       'app.tabHome': 'Ana sayfa',
+
+      'nav.groupWallet': 'Cuzdan', 'nav.groupDefi': 'DeFi', 'nav.groupSystem': 'Sistem',
+      'app.tabProto': 'Protokol', 'app.tabHistory': 'Gecmis',
+      'app.notConnected2': 'Bagli degil', 'app.connected2': 'Bagli',
+      'proto.gFlow': 'Dolasim ve yakim', 'proto.gAmm': 'AMM havuzu', 'proto.gReserve': 'Kapsama ve rezerv',
+      'history.all': 'Tumu',
       'circ.title': 'hacds dolasim arzi',
       'circ.circulating': 'Dolasimdaki hacds',
       'circ.circulatingNote': 'havuz ve yakilan haric',
