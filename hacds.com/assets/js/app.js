@@ -111,17 +111,20 @@
       if (S.pool && S.pool.length) renderPool();
     });
 
-    // 尝试自动恢复已授权连接
+    // 2026-12-17：直接进入控制台（公开模式），不再先弹连接钱包。
+    //   公开数据（协议 / 池子 / 流通量）不依赖钱包；个人资产与签名才需要连接。
+    showConsole();
+    refreshPublic();
+    loadHistory();
+
+    // 尝试自动恢复已授权连接（静默；未授权时留在公开模式）
     await W.waitReady(1500);
-    if (!W.isAvailable()) {
-      log(t('err.noExtension'), 'warn');
-      return;
-    }
+    if (!W.isAvailable()) return;
     try {
       const a = await W.getWallet();
       if (a) await enterApp(a);
     } catch (e) {
-      // 未授权：停在欢迎页
+      // 未授权：公开模式，不打扰
     }
   });
 
@@ -139,9 +142,8 @@
     const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
 
     $('#btnConnect').addEventListener('click', doConnect);
-    $('#btnConnect2').addEventListener('click', doConnect);
     $('#btnRefresh').addEventListener('click', async () => {
-      await refreshAll();
+      if (S.addr) await refreshAll(); else await refreshPublic();
       // 手动刷新时历史也重拉一次（自动轮询不碰它，历史变化慢、索引器是共享服务）
       loadHistory(true).catch(() => {});
     });
@@ -269,7 +271,12 @@
   let _histPageLoaded = false;
   async function loadHistoryPage(force) {
     const H = window.HacdsTxHistory;
-    if (!H || !S.addr) return;
+    if (!H) return;
+    if (!S.addr) {
+      const host0 = $("#historyTxList");
+      if (host0) host0.innerHTML = '<div class="muted">' + t("tx.needConnect") + "</div>";
+      return;
+    }
     if (_histPageLoaded && !force) return;
     _histPageLoaded = true;
     const seg = $("#histSeg");
@@ -304,12 +311,47 @@
     if (txt) txt.textContent = t(ok ? "app.connected2" : "app.notConnected2");
   }
 
-  /* ---------- 连接 ---------- */
+  /* ---------- 连接 / 公开模式（2026-12-17） ---------- */
+
+  /** 显示控制台（公开模式）：未连接钱包也能浏览协议与公开数据。 */
+  function showConsole() {
+    const nc = $('#notConnected'), c = $('#connected');
+    if (nc) nc.classList.add('hidden');
+    if (c) c.classList.remove('hidden');
+    const note = $('#ovLockedNote');
+    if (note) note.classList.toggle('hidden', !!S.addr);
+    // 首页：未连接显示公开指标网格，已连接显示个人 KPI 网格
+    const kpPersonal = $('#homeKpiGrid'), kpPublic = $('#homeKpiPublic');
+    if (kpPersonal && kpPublic) {
+      kpPersonal.classList.toggle('hidden', !S.addr);
+      kpPublic.classList.toggle('hidden', !!S.addr);
+    }
+    if (!S.addr) {
+      const a = $('#acctAddr');
+      if (a) a.textContent = '';
+      document.body.classList.remove('is-connected');
+      setSideConn(false);
+    } else {
+      document.body.classList.add('is-connected');
+      setSideConn(true);
+    }
+  }
+
+  /**
+   * 需要钱包（个人数据 / 签名）时才提示连接插件钱包。
+   * 成功返回 true；用户拒绝或未安装返回 false。
+   */
+  async function ensureConnected() {
+    if (S.addr) return true;
+    // 未连接：尝试弹出插件钱包连接；doConnect 会记录结果/错误
+    await doConnect();
+    return !!S.addr;
+  }
 
   async function doConnect() {
     try {
       const acc = await W.connect();
-      enterApp(acc.address);
+      await enterApp(acc.address);
       log(t('log.connected') + ' ' + API.shortAddr(acc.address), 'ok');
     } catch (e) {
       log(errMsg(e), 'err');
@@ -318,8 +360,7 @@
 
   async function enterApp(addr) {
     S.addr = addr;
-    $('#notConnected').classList.add('hidden');
-    $('#connected').classList.remove('hidden');
+    showConsole();
     $('#btnConnect').textContent = API.shortAddr(addr);
     $('#acctAddr').textContent = addr;
     document.body.classList.add('is-connected');
@@ -327,8 +368,8 @@
     /* 金库与主刷新并行，不等 refreshAll 完成 */
     scheduleVaultRefresh();
     await refreshAll();
-    loadHistory();
-    if (S.tab === 'history') loadHistoryPage();
+    loadHistory(true);
+    if (S.tab === 'history') loadHistoryPage(true);
   }
 
   /* ---------- 交易历史（2026-12-12）----------
@@ -380,20 +421,79 @@
        actor 传钱包地址 —— 索引器按 actor 过滤，不带这个参数会返回全网记录
        （PC 钱包早期就踩过这个坑：用户在自己钱包里看到陌生人的合约交互）。 */
     const homeEl = $('#homeRecent');
-    if (homeEl && S.addr) {
-      try {
-        const rows = await H.fetch({ limit: 200, actor: S.addr });
-        H.renderRows(homeEl, rows, { scope: 'all', pageKey: 'home' });
-      } catch (e) {
-        homeEl.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+    if (homeEl) {
+      if (!S.addr) {
+        homeEl.innerHTML = `<div class="muted">${t('tx.needConnect')}</div>`;
+      } else {
+        try {
+          const rows = await H.fetch({ limit: 200, actor: S.addr });
+          H.renderRows(homeEl, rows, { scope: 'all', pageKey: 'home' });
+        } catch (e) {
+          homeEl.innerHTML = `<div class="muted">${t('tx.loadFail')}</div>`;
+        }
       }
     }
   }
 
   /* ---------- 刷新 ---------- */
 
+  /** 公开数据刷新（未连接钱包也能看协议 / 池子 / 流通量 / 覆盖率）。 */
+  async function refreshPublic() {
+    try {
+      const pr = await API.protocolState();
+      S.proto = pr;
+      renderProtoFields(pr);
+      refreshBacking();
+      refreshCirculation();
+      renderLoanPaused(pr);
+      updateSwapQuote();
+    } catch (e) {
+      log(t('log.refreshFail') + errMsg(e), 'err');
+    }
+  }
+
+  /** 把协议状态字段写进「协议」页与首页「合约池 HACD」KPI（公开数据）。 */
+  function renderProtoFields(p) {
+    if (!p) return;
+    const pk = (id, txt) => { const el = $(id); if (el) el.textContent = txt; };
+    // 合约池 HACD —— 合约持有的钻石总数
+    const poolEl = $('#balPool');
+    if (poolEl) poolEl.textContent = (p.hacdCount != null) ? p.hacdCount : '—';
+    if (p.ammHac != null && $('#pHac')) $('#pHac').textContent = API.fmt(Number(p.ammHac) / 1e8, 4);
+    if (p.ammDs != null && $('#pDs')) $('#pDs').textContent = API.fmtDs(p.ammDs);
+    if (p.lpTotal != null && $('#pLp')) $('#pLp').textContent = API.fmtBig(p.lpTotal);
+    if (p.utilization != null && $('#pUtil')) $('#pUtil').textContent = API.fmtBps(p.utilization, 1);
+    if (p.coverage != null && $('#pCov')) $('#pCov').textContent = API.fmtBps(p.coverage, 1);
+    /* 池价（2026-12-12 修）。
+       ⚠ 不要用合约 pool_price() 的返回值 —— 合约里是整数除法，
+         池价 1.7e-8 这种小比值直接被截成 0 或 1。用两个储备自己算。
+
+       ⚠ 字段名是 ammHac / ammDs（PROTO_VIEWS 里的 key），
+         原代码写的 poolHac / poolDs 根本不存在 → 两个都是 0
+         → 价格恒为 0 → 界面永远显示「—」。这是个存在很久的 bug。 */
+    const ph = Number(p.ammHac);
+    const pd = Number(p.ammDs);
+    const priceEl = $('#pPrice');
+    if (priceEl) {
+      if (isFinite(ph) && isFinite(pd) && ph > 0 && pd > 0) {
+        const price = (ph / 1e8) / pd;       // HAC / hacds
+        priceEl.textContent = price < 1e-6
+          ? price.toExponential(4)
+          : price.toFixed(8);
+      } else {
+        priceEl.textContent = '—';
+      }
+    }
+    // 公开 KPI 网格（未连接首页）
+    pk('#pkPrice', priceEl ? priceEl.textContent : '—');
+    pk('#pkPoolHac', p.ammHac != null ? API.fmt(Number(p.ammHac) / 1e8, 4) : '—');
+    pk('#pkPoolDs', p.ammDs != null ? API.fmtDs(p.ammDs) : '—');
+    pk('#pkLp', p.lpTotal != null ? API.fmtBig(p.lpTotal) : '—');
+    pk('#pkPoolHacd', p.hacdCount != null ? String(p.hacdCount) : '—');
+  }
+
   async function refreshAll() {
-    if (!S.addr) return;
+    if (!S.addr) { await refreshPublic(); return; }
     try {
       /* ⚠ 加超时保护（2026-12-16）。
          原来 Promise.all 里任一请求挂住（网络黑洞、连接半开），
@@ -444,12 +544,6 @@
 
       $('#balHacd').textContent = ov.hacdCount;
 
-      // 合约池 HACD —— 合约持有的钻石总数
-      const poolEl = $('#balPool');
-      if (poolEl) {
-        poolEl.textContent = (pr && pr.hacdCount != null) ? pr.hacdCount : '—';
-      }
-
       // 资金页的「合约内余额」（2026-12-09 用户反馈：投入/取出之前看不到手头有多少）
       //   fundHacBal ← balance_hac（合约内 HAC 积分，zhu）
       //   fundDsBal  ← balance_ds （合约内 hacds 配额 due，个数）
@@ -465,30 +559,9 @@
         fdb.textContent = us.due != null ? API.fmtDs(us.due) + ' hacds' : '—';
       }
 
-      // 协议状态
+      // 协议状态（与公开模式共用渲染）
       const p = pr;
-      if (p.ammHac != null) $('#pHac').textContent = API.fmt(Number(p.ammHac) / 1e8, 4);
-      if (p.ammDs != null) $('#pDs').textContent = API.fmtDs(p.ammDs);
-      if (p.lpTotal != null) $('#pLp').textContent = API.fmtBig(p.lpTotal);
-      if (p.utilization != null) $('#pUtil').textContent = API.fmtBps(p.utilization, 1);
-      if (p.coverage != null) $('#pCov').textContent = API.fmtBps(p.coverage, 1);
-      /* 池价（2026-12-12 修）。
-         ⚠ 不要用合约 pool_price() 的返回值 —— 合约里是整数除法，
-           池价 1.7e-8 这种小比值直接被截成 0 或 1。用两个储备自己算。
-
-         ⚠ 字段名是 ammHac / ammDs（PROTO_VIEWS 里的 key），
-           原代码写的 poolHac / poolDs 根本不存在 → 两个都是 0
-           → 价格恒为 0 → 界面永远显示「—」。这是个存在很久的 bug。 */
-      const ph = Number(p.ammHac);
-      const pd = Number(p.ammDs);
-      if (isFinite(ph) && isFinite(pd) && ph > 0 && pd > 0) {
-        const price = (ph / 1e8) / pd;       // HAC / hacds
-        $('#pPrice').textContent = price < 1e-6
-          ? price.toExponential(4)
-          : price.toFixed(8);
-      } else {
-        $('#pPrice').textContent = '—';
-      }
+      renderProtoFields(p);
 
       // 储备覆盖率（索引器 /backing）——独立刷新，失败不影响主面板
       refreshBacking();
@@ -661,7 +734,7 @@
     const wrap = document.querySelector('[data-panel="vault"]');
     if (!wrap) return;
     if (!S.addr) {
-      $('#vaultHoldings').innerHTML = `<span class="muted">${esc(t('app.needConnect'))}</span>`;
+      $('#vaultHoldings').innerHTML = `<span class="muted">${esc(t('err.needConnect'))}</span>`;
       return;
     }
     if (!d) {
@@ -750,8 +823,9 @@
 
   /** 官网不能签名 —— 构建后交给钱包。 */
   async function doVaultStake() {
+    if (!(await ensureConnected())) return;
     const d = S.vault;
-    if (!d || !S.addr) return log(t('app.needConnect'), 'warn');
+    if (!d) return log(t('err.needConnect'), 'warn');
     const n = Number(prompt(t('vault.stakeAmount'), String(d.hold - d.staked)));
     if (!(n > 0)) return;
     try {
@@ -766,8 +840,9 @@
   }
 
   async function doVaultUnstake() {
+    if (!(await ensureConnected())) return;
     const d = S.vault;
-    if (!d || !S.addr) return log(t('app.needConnect'), 'warn');
+    if (!d) return log(t('err.needConnect'), 'warn');
     const n = Number(prompt(t('vault.unstakeAmount'), String(d.staked)));
     if (!(n > 0)) return;
     try {
@@ -783,8 +858,9 @@
 
   /** 领取分红：官网只做 claim（提现需在钱包里完成，或由钱包 combo 一步做完）。 */
   async function doVaultClaim() {
+    if (!(await ensureConnected())) return;
     const d = S.vault;
-    if (!d || !S.addr) return log(t('app.needConnect'), 'warn');
+    if (!d) return log(t('err.needConnect'), 'warn');
     if (d.claimable <= 0) return;
     const hac = (d.claimable / 1e8).toFixed(8);
     if (!confirm(t('vault.claimConfirm', { hac }))) return;
@@ -815,6 +891,8 @@
       if (circEl) {
         circEl.textContent = c.circDs != null ? API.fmtDs(c.circDs) + ' hacds' : '—';
       }
+      const pkCirc = $('#pkCirc');
+      if (pkCirc) pkCirc.textContent = c.circDs != null ? API.fmtDs(c.circDs) : '—';
     } catch (e) {
       [circEl, mintEl, burnEl].forEach(el => { if (el) el.textContent = '—'; });
     }
@@ -964,7 +1042,8 @@
   }
 
   async function doSwap() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const inp = $('#swapIn').value.trim();
     if (!inp || Number(inp) <= 0) return log(t('err.needAmount'), 'warn');
 
@@ -1014,7 +1093,8 @@
   }
 
   async function doAddLiq() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const h = $('#liqHac').value.trim();
     const d = $('#liqDs').value.trim();
     if (!h || !d) return log(t('err.needBothSides'), 'warn');
@@ -1040,7 +1120,8 @@
   // sendTx 的 autosubmit 只等签名+广播（拿到 hash 即返回），不等打包，
   // 所以两笔可以连续发；第一笔失败时不发第二笔。
   async function doRmLiq() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const s = $('#rmShare').value.trim();
     if (!s || s === '0') return log(t('err.needShare'), 'warn');
     S.busy = true;
@@ -1066,7 +1147,8 @@
   }
 
   async function doHarvest() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     S.busy = true;
     try {
       log(t('log.buildingHarvest'));
@@ -1127,7 +1209,8 @@
   }
 
   async function doBorrow() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const a = $('#borrowAmt').value.trim();
     if (!a || Number(a) <= 0) return log(t('err.needBorrowAmt'), 'warn');
     S.busy = true;
@@ -1141,7 +1224,8 @@
   }
 
   async function doRepay() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const a = $('#repayAmt').value.trim();
     if (!a || Number(a) <= 0) return log(t('err.needRepayAmt'), 'warn');
     S.busy = true;
@@ -1184,7 +1268,8 @@
   }
 
   async function doCollateral() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const a = $('#collAmt').value.trim();
     if (!a || Number(a) <= 0) return log(t('err.needCollAmt'), 'warn');
     S.busy = true;
@@ -1209,6 +1294,7 @@
   // ⚠ 光有名字画不出钻石图、也算不了分（评分需要 visual_gene + number）。
   //   所以拿到名字列表后必须再查一次详情。
   async function loadMyHacd() {
+    if (!(await ensureConnected())) return;
     try {
       const ov = await API.balance(S.addr);
       S.overview = ov;
@@ -1358,7 +1444,8 @@
    * 不是合约调用（合约没有 mint 这个 external 函数）。
    */
   async function doMint() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     let names = S.mintPicked.slice();
     if (!names.length) return log(window.I18N.t('app.pickFirst'), 'warn');
 
@@ -1480,7 +1567,8 @@
   }
 
   async function doRedeem() {
-    if (!S.addr || S.busy) return;
+    if (S.busy) return;
+    if (!(await ensureConnected())) return;
     const name = ($('#redeemName').value || '').trim().toUpperCase();
     if (!/^[A-Z]{6}$/.test(name)) return log(t('err.badDiamondName'), 'warn');
     S.busy = true;
@@ -1566,7 +1654,7 @@
    *   ds-out   → asset-from-to  （合约 → 我，触发 PermitAsset）
    */
   async function runFund(kind) {
-    if (!S.addr) return log(t('acct.locked'), 'err');
+    if (!(await ensureConnected())) return;
     if (S.busy) return;
 
     const cfg = {
@@ -1610,7 +1698,7 @@
    *   hacd → hacd-to      （我 → 他人）
    */
   async function runXfer(kind) {
-    if (!S.addr) return log(t('acct.locked'), 'err');
+    if (!(await ensureConnected())) return;
     if (S.busy) return;
 
     let sub, req, label;
@@ -1774,7 +1862,7 @@
 
   /** 逐批构建续租交易（合约单笔上限 10 键） */
   async function doRent() {
-    if (!S.addr) return log(t('acct.locked'), 'err');
+    if (!(await ensureConnected())) return;
     if (!_rentBatches.length) return;
     const b = _rentBatches[0];
     try {

@@ -63,27 +63,14 @@
   <div class="app-main-col">
 
 
-  <!-- 未连接 -->
-  <div id="notConnected" class="app-empty">
-    <div class="card" style="max-width:460px;margin:80px auto;text-align:center">
-      <img src="/assets/img/hacds_icon_64.png" style="width:56px;height:56px;margin:0 auto 20px" alt="">
-      <h2 style="font-size:20px;margin-bottom:10px" data-i18n="app.welcome"></h2>
-      <p class="dim" style="font-size:14px;line-height:1.7;margin-bottom:24px" data-i18n="app.connectHint"></p>
-      <button class="btn btn-primary" id="btnConnect2" style="width:100%" data-i18n="app.connect"></button>
-      <p class="faint mt-4" style="font-size:12px;line-height:1.6" data-i18n="app.needWallet"></p>
-      <!-- 定位声明（2026-12-12）：网页版不保管私钥，大额请用 PC/Android -->
-      <p class="note info mt-4" style="font-size:11.5px;line-height:1.7;text-align:left"
-         data-i18n="app.lightNote"></p>
-    </div>
-  </div>
-
   <!-- 已连接 -->
-  <div id="connected" class="hidden">
+  <!-- 控制台（2026-12-17：直接进入，不再先弹连接钱包） -->
+  <div id="connected">
 
     <header class="app-titlebar">
       <span class="page-title" id="pageTitle"></span>
       <div class="titlebar-actions">
-        <span class="acct-addr mono-sm" id="acctAddr">—</span>
+        <span class="acct-addr mono-sm" id="acctAddr"></span>
         <button class="btn btn-ghost btn-sm" id="btnRefresh" data-i18n="app.refresh"></button>
       </div>
     </header>
@@ -91,7 +78,17 @@
          资产总览 / 协议状态 / 借贷状态只在首页出现，其它页签让出空间给当前功能。 -->
     <!-- 概览（2026-12-17 UI 优化：原账户条 6 项搬到 KPI，协议条搬到「协议」页） -->
     <section class="panel" data-panel="home">
-      <div class="kpi-grid">
+      <div class="note info" id="ovLockedNote" style="margin-bottom:12px;font-size:12.5px" data-i18n="app.publicModeNote"></div>
+      <!-- 未连接钱包时的公开指标（2026-12-17 公开模式） -->
+      <div class="kpi-grid hidden" id="homeKpiPublic">
+        <div class="kpi kpi-blue"><div class="k-name" data-i18n="app.poolPrice"></div><div class="k-val" id="pkPrice">—</div></div>
+        <div class="kpi kpi-green"><div class="k-name" data-i18n="circ.circulating"></div><div class="k-val" id="pkCirc">—</div></div>
+        <div class="kpi"><div class="k-name" data-i18n="app.poolHac"></div><div class="k-val" id="pkPoolHac">—</div></div>
+        <div class="kpi"><div class="k-name" data-i18n="app.poolDs"></div><div class="k-val" id="pkPoolDs">—</div></div>
+        <div class="kpi"><div class="k-name" data-i18n="app.lpTotal"></div><div class="k-val" id="pkLp">—</div></div>
+        <div class="kpi"><div class="k-name" data-i18n="app.contractHacd"></div><div class="k-val" id="pkPoolHacd">—</div></div>
+      </div>
+      <div class="kpi-grid" id="homeKpiGrid">
         <div class="kpi"><div class="k-name">HAC</div><div class="k-val" id="balHac">—</div></div>
         <div class="kpi kpi-gold"><div class="k-name" data-i18n="app.claimableDs"></div><div class="k-val" id="balDsDue">—</div></div>
         <div class="kpi kpi-green"><div class="k-name">hacds</div><div class="k-val" id="balDs">—</div></div>

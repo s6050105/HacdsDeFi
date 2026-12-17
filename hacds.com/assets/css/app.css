@@ -795,5 +795,4 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
   .app-main-col .panel { padding: 14px; }
 }
 
-/* 未连接时隐藏侧栏导航（欢迎页只保留居中卡片） */
-body:not(.is-connected) .sidebar { display: none; }
+/* 2026-12-17：未连接也显示侧栏（直接进入控制台公开模式） */
