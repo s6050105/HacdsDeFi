@@ -26,6 +26,9 @@ mkdir -p "$OUT/public"
 # 只拷要公开的文件（白名单，不用通配）
 FILES=(
   index.html
+  tutorial/index.html
+  assets/css/tutorial.css
+  assets/js/tutorial.js
   app/index.html
   docs/index.html
   whitepaper/index.html
@@ -167,7 +170,8 @@ HASH=$(cd "$OUT/public" && find assets/js assets/css -type f \
        | sort -z | xargs -0 cat | md5sum | cut -c1-8)
 VER=$((16#$HASH))
 for f in "$OUT/public/index.html" "$OUT/public/app/index.html" \
-         "$OUT/public/docs/index.html" "$OUT/public/whitepaper/index.html"; do
+         "$OUT/public/docs/index.html" "$OUT/public/whitepaper/index.html" \
+         "$OUT/public/tutorial/index.html"; do
   [ -f "$f" ] || continue
   sed -i -E "s/\?v=[0-9]+/?v=$VER/g" "$f"
 done
