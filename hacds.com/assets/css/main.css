@@ -373,3 +373,61 @@ h2.sec-title {
 @media (max-width: 860px) {
   .dl-grid { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   新手引导弹窗（2026-12-17）
+   --------------------------------------------------------------------------
+   首页第一次打开自动弹出；「新手引导」入口可随时重看。
+   ========================================================================== */
+.guide-modal {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(4, 8, 16, .78);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--sp-4);
+}
+.guide-modal[hidden] { display: none; }
+.guide-box {
+  width: 560px; max-width: 100%; max-height: 90vh; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: var(--sp-6);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .55);
+}
+.guide-head { display: flex; align-items: center; margin-bottom: var(--sp-2); }
+.guide-eyebrow {
+  font-size: 12px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--blue);
+}
+.guide-x {
+  margin-left: auto; width: 30px; height: 30px; border-radius: 8px;
+  color: var(--text-dim); font-size: 20px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.guide-x:hover { background: var(--card-hover); color: var(--text); }
+.guide-ico {
+  width: 44px; height: 44px; border-radius: 12px;
+  background: var(--blue-glow); border: 1px solid var(--border-lit);
+  color: var(--blue); font-size: 20px;
+  display: flex; align-items: center; justify-content: center;
+  margin-bottom: var(--sp-3);
+}
+.guide-title { font-size: 20px; font-weight: 700; color: var(--text); margin-bottom: var(--sp-2); }
+.guide-desc { font-size: 14.5px; line-height: 1.8; color: var(--text-dim); margin-bottom: var(--sp-3); }
+.guide-list { margin: 0 0 var(--sp-3) var(--sp-5); }
+.guide-list li { font-size: 14px; line-height: 1.8; color: var(--text-dim); margin-bottom: 4px; }
+.guide-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3); margin-top: var(--sp-4);
+  padding-top: var(--sp-4); border-top: 1px solid var(--border);
+}
+.guide-dots { display: flex; gap: 6px; }
+.guide-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-lit); }
+.guide-dot.on { background: var(--blue); }
+.guide-actions { display: flex; gap: 8px; }
+.guide-skip { text-align: center; margin-top: var(--sp-3); }
+.guide-link { font-size: 12.5px; color: var(--text-faint); }
+.guide-link:hover { color: var(--text-dim); }
+
+@media (max-width: 600px) {
+  .guide-box { padding: var(--sp-5); }
+  .guide-title { font-size: 18px; }
+}

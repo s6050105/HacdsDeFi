@@ -60,6 +60,7 @@ FILES=(
   assets/js/config.js
   assets/js/docs.js
   assets/js/home.js
+  assets/js/guide.js
   assets/js/i18n.js
   assets/js/markdown.js
   assets/js/txbuild.js

@@ -1,6 +1,6 @@
 # HacdsDeFi User Guide
 
-For PC wallet / Android app (see the download page for the current version)
+For PC wallet / Android app / web version (see the download page for the current version)
 
 > This document corresponds to contract #4000 (address
 > `bw2sRCNPw3DsvAyS9o8CeMbJJhQ9NJ37h`, hacds asset serial 4000,
@@ -36,9 +36,12 @@ Every place an amount appears, the unit is stated. **This is the easiest place t
 | PC | `HacdsDeFi-Setup-<version>-x64-fullnode.exe` | Installer, double-click to install |
 | PC | `HacdsDeFi-<version>-x64-fullnode.exe` | Portable, double-click to run |
 | Android | `HacdsDeFi-<version>-arm64.apk` | Must allow "install from unknown sources" |
+| Web | No download | Open `hacds.com/app/` in a browser; signing uses the MoneyNex extension |
 
 Pick one of the two PC builds. Phones must be arm64 (every mainstream device of
 recent years).
+The web version needs no client, but **signing requires the MoneyNex browser
+extension** (Chrome). You can browse public data without installing it.
 
 **A working connection to the servers.** The wallet itself stores no chain data;
 it connects to two services:
@@ -49,7 +52,7 @@ it connects to two services:
 | Indexer | `indexer.hacds.com` | The ledger used for lending liquidations (optional) |
 
 Both addresses are already filled in. If the network works, nothing needs
-changing. To switch them, edit them at the top.
+changing. To switch them, edit them under Settings.
 
 > **Only two services now — the oracle is gone.** The old edition had one more
 > service that issued scoring certificates for diamonds. That has been deleted
@@ -60,18 +63,48 @@ changing. To switch them, edit them at the top.
 
 ## 2. First launch
 
-On PC, the top row looks like this:
+### 2.1 PC wallet
+
+The window has two parts: a **left sidebar** for navigation, and the **top bar +
+current page** on the right.
 
 ```
-[Node] [Indexer] [Contract] [Save] [Test]     [−] 100% [+] [⟲]   [Language▾]
+Sidebar                        Top bar: page title      [Refresh] [Lock] [Settings]
+  Wallet: Home / Assets / Protocol / Transfers / History
+  DeFi:   Trade / HACD / Lending / Funds
+  System: Tools / Settings
+  Bottom: ● connection status · block height · version
 ```
 
-**First thing: click "Test".**
+**Network settings are no longer in the top bar.** Node / indexer / contract are
+under Settings → "Node & contract".
 
-Then look at the log area below. You should see `Node OK, height 79xxxx`.
+When you open it for the first time, do two things:
 
-If the node is unreachable, check your network first. **An unreachable indexer does not block you** — the liquidation page is just a little slower (it falls
-back to scanning blocks locally).
+1. Click "Test" under Settings → "Node & contract". The log below should show
+   `Node OK, height 79xxxx`. If the node is unreachable, check your network first.
+   **An unreachable indexer does not block you** — the liquidation page is just a
+   little slower (it falls back to scanning blocks locally).
+2. Before unlocking, the Home page still shows **public protocol metrics** (pool
+   price, circulating supply, pool HAC, pool hacds, ...). To use your own assets,
+   click "Create wallet / Import wallet / Open wallet file..." on the Home page.
+
+### 2.2 Web version (hacds.com/app)
+
+Clicking "Launch app" goes **straight into the console — no connect-wallet prompt
+up front**:
+
+- **Without a wallet it is a public view**: the protocol page, pool data,
+  circulating supply and coverage all load; a note at the top says so, and
+  personal areas say "connect your wallet to view".
+- **The wallet is only requested when signing is needed**: clicking a write action
+  (swap, borrow, deposit, redeem, transfer, funds, ...) asks the MoneyNex
+  extension for authorisation; signing and broadcasting happen inside the plugin.
+- The browser never stores your private key. **For large amounts, prefer the PC
+  wallet or the Android app.**
+
+The top bar has "Refresh" and "Connect wallet"; the layout matches the PC wallet
+(the same three sidebar groups).
 
 ---
 
@@ -114,38 +147,44 @@ and deleting all happen here.
 
 ## 4. What you see after unlocking
 
-The top has **seven tabs**, exactly the same as the web version:
+The left sidebar has three groups (same as the web version):
 
 ```
-[Swap] [Liquidity] [Lending] [HACD] [Transfer] [Funds] [Tools]
+Wallet   Home · Assets · Protocol · Transfers · History
+DeFi     Trade (Swap / Liquidity) · HACD · Lending · Funds
+System   Tools · Settings
 ```
 
-Below them, three persistent cards:
-
-| Card | Content |
+| Page | Content |
 |---|---|
-| Asset overview | HAC, number of HACDs, hacds balance, quota inside the contract |
-| Protocol status | Reserves on both sides of the pool, reference price, borrowing utilization |
-| Loan status | Your debt, collateral, health |
+| Home | After unlocking: four personal KPIs (HAC / claimable hacds / held hacds / HAC points in contract) + quick actions + recent activity |
+| Assets | Asset card + "my addresses" table (balances are fetched only on "Refresh balances") + HACD summary |
+| Protocol | Public data: supply & burn / AMM pool / fees & treasury / lending overview |
+| Lending | Six-item loan status bar on top + borrow / repay / add collateral |
+| History | All your transactions, filterable by All / Pool trades / HACD |
+| Settings | Node & contract, language, zoom, wallet manager, export key, view log |
 
-All three can be collapsed with the `▾` in their top-right corner.
+The top bar has **Refresh assets / Lock / Settings**. The Vault page appears only
+when you hold 4001 or have staked (see chapter 9).
 
 ---
 
-## 5. How to read the three cards
+## 5. How to read this data
 
-### 5.1 Asset overview
+### 5.1 Home KPIs and the Assets page
 
 | Item | Meaning |
 |---|---|
-| HAC | HAC in your wallet that you can spend directly |
+| HAC | HAC in your wallet you can spend directly (Home KPI) |
+| Claimable hacds | hacds on the books **inside the contract** (due), not yet claimed on-chain |
+| Held hacds | The standard asset already at your address (on-chain #4000) |
+| HAC points in contract | HAC deposited into the contract (bal:hac); AMM and lending use this one |
 | HACD | How many diamonds you hold |
-| hacds (quota) | hacds on the books **inside the contract**, not yet claimed on-chain |
-| hacds (on-chain) | The standard asset already sitting at your own address |
 
-**Only the sum of the two hacds figures is everything you actually own.**
+**Only the sum of the two hacds figures is everything you actually own** (claimable + held).
+The Assets page also has an asset card and a "my addresses" table (balances are fetched only when you click "Refresh balances").
 
-### 5.2 Protocol status
+### 5.2 The Protocol page (public data)
 
 | Item | Meaning |
 |---|---|
@@ -153,7 +192,7 @@ All three can be collapsed with the `▾` in their top-right corner.
 | Reference price | The smoothed price the contract uses to value collateral for liquidation |
 | Utilization | Lent out / available to lend; above 50% you cannot borrow more |
 
-### 5.3 Loan status
+### 5.3 The Lending page status bar
 
 **The health figure is the most important column:**
 
@@ -208,7 +247,7 @@ the wallet re-polls automatically a few times (15/45/90/180/320 seconds).
 
 ### 7.1 Turn diamonds into hacds (the most common operation)
 
-1. Click the "HACD" tab
+1. Click the "HACD" page
 2. Click "Load my diamonds"
 3. **Tick the diamonds you want to deposit** — you can tick many at once, up to 200
 4. Click "Bulk deposit & convert"
@@ -223,7 +262,7 @@ The interface shows how many hacds you should expect: **1 point = 100 million ha
 
 ### 7.2 Claim your hacds
 
-"Funds" tab → "Claim hacds" → enter the amount → build → broadcast.
+"Funds" page → "Claim hacds" → enter the amount → build → broadcast.
 
 **This is the step that actually moves hacds into your address.** Once claimed,
 it is a standard on-chain asset that you can send to any wallet or exchange that
@@ -231,7 +270,7 @@ supports Hacash assets.
 
 ### 7.3 Deposit HAC into the contract / withdraw it
 
-On the "Funds" tab:
+On the "Funds" page:
 
 | Operation | What it does |
 |---|---|
@@ -246,7 +285,7 @@ work on the **inside-contract** portion.
 
 ### 7.4 Swap in the pool (AMM)
 
-The "Swap" tab, two directions:
+The "Swap" page, two directions:
 
 | Operation | What to enter |
 |---|---|
@@ -262,7 +301,7 @@ number so you are not front-run by someone else.
 
 ### 7.5 Add liquidity and earn fees
 
-The "Liquidity" tab.
+The "Liquidity" page.
 
 Enter the amount on the HAC side and **the hacds side is calculated automatically from the pool ratio**. This is to stop you from getting the ratio wrong and
 giving your money away.
@@ -284,7 +323,7 @@ once.
 
 ### 7.6 Borrow against collateral
 
-The "Lending" tab.
+The "Lending" page.
 
 1. First "Add collateral" — the collateral is the **hacds quota inside the contract**
 2. Then "Borrow", at most half the collateral value
@@ -299,12 +338,12 @@ trial and error.
 - Do not borrow the maximum (borrowing 30%–40% is far more comfortable than
   borrowing to the limit)
 - Top up your collateral once health gets near 150%
-- Watch the health in the "Loan status" card; it uses **the same price** as
+- Watch the health in the Lending page status bar; it uses **the same price** as
   on-chain liquidation
 
 ### 7.7 Send coins to someone else
 
-The "Transfer" tab, four types:
+The "Transfer" page, four types:
 
 | Type | Notes |
 |---|---|
@@ -318,9 +357,9 @@ The "Transfer" tab, four types:
 > recipient cannot recognise any value in them, so the transfer is as good as
 > wasted.
 
-### 7.8 HACD tab: view diamonds, batch operations
+### 7.8 HACD page: view diamonds, batch operations
 
-The "HACD" tab has two halves, top and bottom:
+The "HACD" page has two halves, top and bottom:
 
 **Top half: deposit**
 - Load my diamonds → tick → bulk deposit
@@ -342,7 +381,7 @@ The "HACD" tab has two halves, top and bottom:
 
 ### 8.1 Read-only query
 
-"Tools" tab → "Read-only query". You can call any read-only function of the
+Tools page → "Read-only query". You can call any read-only function of the
 contract directly and look at the return value. Very useful when troubleshooting.
 
 ### 8.2 Atomic transactions
@@ -352,7 +391,7 @@ The protocol cap is 200 actions.
 
 ### 8.3 Offline signing (cold/hot separation)
 
-"Tools" tab → "Offline signing":
+Tools page → "Offline signing":
 
 1. On the cold machine (a machine that is not online): fill in the parameters,
    build, sign
@@ -366,7 +405,7 @@ no matter how long you leave it before broadcasting.
 
 ### 8.4 Liquidation / settlement
 
-"Tools" tab → "Liquidation". Lists every liquidatable address and its health.
+Tools page → "Liquidation". Lists every liquidatable address and its health.
 
 There is money in liquidating: you repay someone else's debt and take collateral
 worth "the amount repaid + 5%". A normal liquidation handles at most half of the
@@ -374,7 +413,7 @@ other party's debt at one time.
 
 ### 8.5 Renew storage keys (operations)
 
-"Tools" tab → "Renew".
+Tools page → "Renew".
 
 Hacash contract state has to pay rent, and keys expire. **Anyone can renew a key and earn a reward (0.07 HAC per key)**. That is how a keeper works.
 
@@ -385,7 +424,7 @@ Ordinary users can ignore this — the project's keeper renews automatically.
 ## 9. Vault dividends (a must-read if you hold shares)
 
 If you hold **serial 4001 (HACDS-SHARE)**, the wallet automatically adds a
-**"Vault dividends"** tab, highlighted in gold.
+**"Vault dividends"** page, highlighted in gold.
 
 ### 9.1 The single most important thing: holding ≠ dividends
 
@@ -398,7 +437,7 @@ to settle at "the instant of the sale", so the only option is to require you to
 **stake actively**, which puts your shares into the contract's ledger
 (`sh:<your address>`), and only then does the contract recognise them.
 
-The tab makes the distinction clearly:
+The page makes the distinction clearly:
 
 | Field | Meaning |
 |---|---|
@@ -406,7 +445,7 @@ The tab makes the distinction clearly:
 | Staked (accruing) | The shares that actually take part in dividends |
 | Not staked (not accruing) | Shares still in your wallet that **pay no dividends** |
 
-**As long as "Not staked > 0", a prominent notice appears at the bottom of the tab**, telling you that this portion does not share in dividends, along with a
+**As long as "Not staked > 0", a prominent notice appears at the bottom of the page**, telling you that this portion does not share in dividends, along with a
 "Stake now" button.
 
 ### 9.2 Three steps
@@ -450,7 +489,7 @@ TransferHacFromTo(B→you) → the money actually reaches your wallet
 Both steps have to happen. **If you only click claim, the money is still in the
 contract and your wallet balance will not change.**
 
-⚠ **The "total claimable" figure in the tab does not change after claim** —
+⚠ **The "total claimable" figure in the page does not change after claim** —
 because the increment goes from "unsettled" to "settled, ready to withdraw"; the
 total is the same. This is not a bug.
 
@@ -491,7 +530,7 @@ If you want to be safer still, **come and click "Claim and withdraw" once in a w
 ## 10. Share transfer (OTC atomic transaction)
 
 To sell 4001 to someone else, use the **"Share transfer"** area at the very
-bottom of the "Vault dividends" tab.
+bottom of the "Vault dividends" page.
 
 ### 10.1 Why two people have to sign
 
@@ -626,12 +665,12 @@ problem is, then it gives a suggestion.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| Insufficient balance | Not enough credit inside the contract | Go to the "Funds" tab and top up first |
+| Insufficient balance | Not enough credit inside the contract | Go to the "Funds" page and top up first |
 | `resource gas limit exceeded` | A single bucket went over the gas limit | Split it into several transactions; **raising gas_max does not help** |
 | `compute gas limit exceeded` | Same thing | Split it into several transactions |
 | `CallNotExist(51)` | The contract has no such function | All admin functions have been deleted; stop clicking it |
 | `NotFindContract` | There is no contract at that address | The address is wrong (this round's contract is `bw2sRC…`) |
-| `StorageNotActive` | The storage key has expired | Go to the "Tools" tab and renew it |
+| `StorageNotActive` | The storage key has expired | Go to the Tools page and renew it |
 | `state changed` | The on-chain state changed in the meantime | Retry |
 | `sandbox_per_ip_concurrency_exceeded` | Concurrency limit exceeded | Wait a few seconds and retry (the node allows 2 concurrent per IP) |
 | Network error | Cannot reach the service | Check the node address and your network |
@@ -643,11 +682,13 @@ assets".
 
 ### 12.4 The text is too small / too large
 
-Adjust with `−` / `+` at the top; `⟲` resets it.
+Settings → "Interface" → "Zoom": adjust with `−` / `+`; `⟲` resets it. The
+language switch is there as well.
 
-### 12.5 The three cards can be put away
+### 12.5 Where is the log
 
-Click the `▾` in their top-right corner.
+Settings → "Wallet" → "View log". In the PC wallet the log is a collapsed drawer
+that you open when needed.
 
 ---
 
@@ -700,12 +741,12 @@ Click the `▾` in their top-right corner.
 ## 15. One-minute quick reference (keep it next to you)
 
 ```
-Deposit diamonds:  HACD tab → load my diamonds → tick (max 200) → bulk deposit
-Claim hacds:       Funds tab → claim hacds → enter amount → broadcast
-Swap:              Swap tab → pick direction → enter amount → build → broadcast
-Add liquidity:     Liquidity tab → enter HAC side → hacds auto-balanced → build → broadcast
-Borrow:            Lending tab → add collateral → borrow → build → broadcast
-Transfer:          Transfer tab → pick type → enter address and amount → build → broadcast
+Deposit diamonds:  HACD page → load my diamonds → tick (max 200) → bulk deposit
+Claim hacds:       Funds page → claim hacds → enter amount → broadcast
+Swap:              Swap page → pick direction → enter amount → build → broadcast
+Add liquidity:     Liquidity page → enter HAC side → hacds auto-balanced → build → broadcast
+Borrow:            Lending page → add collateral → borrow → build → broadcast
+Transfer:          Transfer page → pick type → enter address and amount → build → broadcast
 
 Units:     hacds takes a count (1 means 1 piece)
            HAC takes a HAC count (on-chain transfers use 1:248)

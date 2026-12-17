@@ -1,6 +1,6 @@
 # HacdsDeFi Kullanım Kılavuzu
 
-PC cüzdanı / Android uygulaması için (guncel surum icin indirme sayfasina bakin)
+PC cüzdanı / Android uygulaması / web sürümü için (guncel surum icin indirme sayfasina bakin)
 
 > Bu belge #4000 kontratına karşılık gelir (adres
 > `bw2sRCNPw3DsvAyS9o8CeMbJJhQ9NJ37h`, hacds varlık serial 4000,
@@ -34,9 +34,12 @@ Tutarın geçtiği her yerde birim belirtilmiştir. **Hata yapılması en kolay 
 | PC | `HacdsDeFi-Setup-<surum>-x64-fullnode.exe` | Kurulum paketi, çift tıklayıp kurun |
 | PC | `HacdsDeFi-<surum>-x64-fullnode.exe` | Taşınabilir, çift tıklayıp çalıştırın |
 | Android | `HacdsDeFi-<surum>-arm64.apk` | "Bilinmeyen kaynaklardan kurulum"a izin vermelisiniz |
+| Web | Indirme yok | Tarayicidan `hacds.com/app/` adresini acin; imzalama MoneyNex eklentisiyle yapilir |
 
 PC için ikisinden birini seçin. Telefonlar arm64 olmalı (son yılların tüm yaygın
 modelleri).
+Web sürümü istemci gerektirmez; ancak **imzalama için MoneyNex tarayici eklentisi**
+(Chrome) gerekir. Eklenti olmadan da genel verileri goruntuleyebilirsiniz.
 
 **Sunuculara bağlantı kurabilmek.** Cüzdan zincir verisi saklamaz; iki servise
 bağlanır:
@@ -58,18 +61,46 @@ yok. Değiştirmek isterseniz üstteki alandan düzenleyin.
 
 ## 2. İlk açılış
 
-PC'de üst satır şöyle görünür:
+### 2.1 PC cüzdanı
+
+Pencere iki bolumden olusur: solda **yan cubuk gezinme**, sagda **ust cubuk + gecerli sayfa**.
 
 ```
-[Düğüm] [İndeksleyici] [Kontrat] [Kaydet] [Test]     [−] 100% [+] [⟲]   [Dil▾]
+Yan cubuk                   Ust cubuk: sayfa basligi   [Yenile] [Kilitle] [Ayarlar]
+  Cuzdan: Ana sayfa / Varliklar / Protokol / Transferler / Gecmis
+  DeFi:   Islem / HACD / Kredi / Fonlar
+  Sistem: Araclar / Ayarlar
+  Alt: ● baglanti durumu · blok yuksekligi · surum
 ```
 
-**İlk iş: "Test"e tıklayın.**
+**Ag ayarlari artik ust cubukta degil.** Dugum / indeksleyici / kontrat
+Ayarlar → "Dugum ve kontrat" altinda.
 
-Sonra alttaki günlük alanına bakın. `Düğüm OK, yükseklik 79xxxx` görmelisiniz.
+Ilk acilista iki sey yapin:
 
-Düğüme ulaşılamıyorsa önce ağınızı kontrol edin. **İndeksleyiciye ulaşılamaması kullanımı engellemez** — yalnızca tasfiye sayfası biraz yavaşlar
-(blokları yerel olarak taramaya döner).
+1. Ayarlar → "Dugum ve kontrat" altinda "Test"e tiklayin. Alttaki gunlukte
+   `Dugum OK, yukseklik 79xxxx` gorunmelidir. Dugume ulasilamiyorsa once aginizi
+   kontrol edin. **Indeksleyiciye ulasilamamasi kullanimi engellemez** — yalnizca
+   tasfiye sayfasi biraz yavaslar (bloklari yerel olarak taramaya doner).
+2. Kilit acilmadan once de Ana sayfa **genel protokol metriklerini** gosterir
+   (havuz fiyati, dolasim, havuz HAC, havuz hacds, ...). Kendi varliklariniz icin
+   Ana sayfadaki "Cuzdan olustur / Cuzdan ice aktar / Cuzdan dosyasi ac..."e tiklayin.
+
+### 2.2 Web surumu (hacds.com/app)
+
+"Uygulamayi ac"a tiklayinca **dogrudan konsola girersiniz — once cuzdan baglama sorulmaz**:
+
+- **Cuzdan bagli degilken genel gorunum modu**: protokol sayfasi, havuz verileri,
+  dolasim ve kapsama yuklenir; ustte bunu belirten bir not cikar, kisisel alanlarda
+  "gormek icin cuzdan baglayin" yazar.
+- **Cuzdan yalnizca imzalama gerekince istenir**: takas, borclanma, yatirma, geri
+  alma, transfer, fon gibi yazma islemlerine tiklayinca MoneyNex eklentisinden
+  yetki istenir; imzalama ve yayin eklentide yapilir.
+- Tarayici ozel anahtarinizi saklamaz. **Buyuk tutarlar icin PC cuzdani veya
+  Android uygulamasini tercih edin.**
+
+Ust cubukta "Yenile" ve "Cuzdani Bagla" vardir; yerlesim PC cuzdaniyla aynidir
+(ayni uc yan cubuk grubu).
 
 ---
 
@@ -111,27 +142,31 @@ yapma, yeniden adlandırma ve silme hep buradadır.
 
 ## 4. Kilit açıldıktan sonra ne görürsünüz
 
-Üstte **yedi sekme** vardır, web sürümüyle birebir aynı:
+Sol yan cubukta uc grup vardir (web surumuyle ayni):
 
 ```
-[Takas] [Likidite] [Kredi] [HACD] [Transfer] [Fon] [Araçlar]
+Cuzdan   Ana sayfa · Varliklar · Protokol · Transferler · Gecmis
+DeFi     Islem (Takas / Likidite) · HACD · Kredi · Fonlar
+Sistem   Araclar · Ayarlar
 ```
 
-Altında üç kalıcı kart:
-
-| Kart | İçerik |
+| Sayfa | Icerik |
 |---|---|
-| Varlık özeti | HAC, HACD adedi, hacds bakiyesi, kontrat içi kota |
-| Protokol durumu | Havuzun iki tarafındaki rezervler, referans fiyat, kredi kullanım oranı |
-| Kredi durumu | Borcunuz, teminatınız, sağlık |
+| Ana sayfa | Kilit acildiktan sonra: dort kisisel KPI (HAC / alinacak hacds / eldeki hacds / kontrat ici HAC puani) + hizli eylemler + son islemler |
+| Varliklar | Varlik karti + "adreslerim" tablosu (bakiyeler yalnizca "Bakiyeleri Yenile"de sorgulanir) + HACD ozeti |
+| Protokol | Genel veri: dolasim ve yakim / AMM havuzu / ucretler ve kasa / kredi ozeti |
+| Kredi | Ustte 6 maddelik kredi durumu cubugu + borclan / geri ode / teminat ekle |
+| Gecmis | Tum islemleriniz; Tumu / Havuz islemleri / HACD ile filtrelenir |
+| Ayarlar | Dugum ve kontrat, dil, yakinlastirma, cuzdan yonetimi, anahtar disa aktarma, gunlugu gor |
 
-Üçü de sağ üst köşedeki `▾` ile kapatılabilir.
+Ust cubukta **Varliklari Yenile / Kilitle / Ayarlar** vardir. Kasa sayfasi yalnizca
+4001 tutuyorsaniz veya yatirim yaptiysaniz gorunur (bkz. bolum 9).
 
 ---
 
-## 5. Üç kart nasıl okunur
+## 5. Bu veriler nasıl okunur
 
-### 5.1 Varlık özeti
+### 5.1 Ana sayfa KPI'lari ve Varliklar sayfasi
 
 | Öğe | Anlamı |
 |---|---|
@@ -142,7 +177,7 @@ Altında üç kalıcı kart:
 
 **Gerçekten sahip olduğunuz her şey, iki hacds rakamının toplamıdır.**
 
-### 5.2 Protokol durumu
+### 5.2 Protokol sayfasi (genel veri)
 
 | Öğe | Anlamı |
 |---|---|
@@ -150,7 +185,7 @@ Altında üç kalıcı kart:
 | Referans fiyat | Kontratın tasfiye değerlemesinde kullandığı düzleştirilmiş fiyat |
 | Kullanım oranı | Verilen borç / verilebilir borç; %50'nin üzerinde yeni borç alınamaz |
 
-### 5.3 Kredi durumu
+### 5.3 Kredi sayfasi durum cubugu
 
 **En önemli sütun sağlık değeridir:**
 
@@ -204,7 +239,7 @@ cüzdan otomatik olarak birkaç kez yeniden yoklar (15/45/90/180/320 saniye).
 
 ### 7.1 Elmasları hacds'e çevirme (en sık kullanılan)
 
-1. "HACD" sekmesine tıklayın
+1. "HACD" sayfasina tiklayin
 2. "Elmaslarımı yükle"ye tıklayın
 3. **Yatırmak istediğiniz elmasları işaretleyin** — aynı anda çok sayıda
    işaretleyebilirsiniz, en fazla 200
@@ -220,7 +255,7 @@ Arayüz basılacak hacds miktarını gösterir: **1 puan = 100 milyon hacds**.
 
 ### 7.2 hacds'inizi elinize alma
 
-"Fon" sekmesine tıklayın → "hacds al" → tutarı girin → oluştur → yayınla.
+"Fon" sayfasina tiklayin → "hacds al" → tutarı girin → oluştur → yayınla.
 
 **hacds'i gerçekten adresinize taşıyan adım budur.** Aldıktan sonra standart bir
 zincir üstü varlık olur; Hacash varlıklarını destekleyen herhangi bir cüzdana
@@ -228,7 +263,7 @@ veya borsaya gönderebilirsiniz.
 
 ### 7.3 Kontrata HAC yatırma / çekme
 
-"Fon" sekmesinde:
+"Fon" sayfasinda:
 
 | İşlem | Ne yapar |
 |---|---|
@@ -243,7 +278,7 @@ veya borsaya gönderebilirsiniz.
 
 ### 7.4 Havuzda takas (AMM)
 
-"Takas" sekmesi, iki yön:
+"Takas" sayfasi, iki yon:
 
 | İşlem | Ne girilir |
 |---|---|
@@ -259,7 +294,7 @@ sınırsız. Piyasa dalgalıyken bir sayı girmeniz, birinin önünüze geçmesi
 
 ### 7.5 Likidite ekleyip ücret kazanma
 
-"Likidite" sekmesi.
+"Likidite" sayfasi.
 
 HAC tarafındaki miktarı girin; **hacds tarafı havuz içi orandan otomatik hesaplanır**. Bu, oranı yanlış kurup paranızı boşa vermenizi önlemek içindir.
 
@@ -279,7 +314,7 @@ Cüzdan bunu sizin için iki işleme böler; siz bir kez tıklarsınız.
 
 ### 7.6 Teminatla borç alma
 
-"Kredi" sekmesi.
+"Kredi" sayfasi.
 
 1. Önce "Teminat ekle" — teminat olarak verilen şey **kontrat içindeki hacds kotasıdır**
 2. Sonra "Borç al", en fazla teminat değerinin yarısı kadar
@@ -294,12 +329,12 @@ yanılma yok.
 - Tamamına kadar borç almayın (%30–%40 borç almak, sınıra dayanmaktan çok daha
   rahattır)
 - Sağlık %150 civarına gelince teminat ekleyin
-- "Kredi durumu" kartındaki sağlığı izleyin; zincir üstü tasfiyeyle **aynı
+- Kredi sayfasindaki durum cubugundaki sagligi izleyin; zincir ustu tasfiyeyle **ayni
   fiyatı** kullanır
 
 ### 7.7 Başkasına coin gönderme
 
-"Transfer" sekmesi, dört tür:
+"Transfer" sayfasi, dort tur:
 
 | Tür | Açıklama |
 |---|---|
@@ -312,9 +347,9 @@ yanılma yok.
 > Eski sürümdeki 2000 / 3000'i yazmayın — o iki varlık seti geçersizdir; karşı
 > taraf bunlarda bir değer tanımaz, yani göndermek boşa gider.
 
-### 7.8 HACD sekmesi: elmasları görme, toplu işlemler
+### 7.8 HACD sayfasi: elmasları görme, toplu işlemler
 
-"HACD" sekmesinin üst ve alt olmak üzere iki bölümü vardır:
+"HACD" sayfasinin ust ve alt olmak uzere iki bolumu vardir:
 
 **Üst yarı: yatırma**
 - Elmaslarımı yükle → işaretle → toplu yatır
@@ -336,7 +371,7 @@ yanılma yok.
 
 ### 8.1 Salt okunur sorgu
 
-"Araçlar" sekmesi → "Salt okunur sorgu". Kontratın herhangi bir salt okunur
+"Araclar" sayfasi → "Salt okunur sorgu". Kontratın herhangi bir salt okunur
 fonksiyonunu doğrudan çağırıp dönüş değerine bakabilirsiniz. Sorun giderirken
 çok işe yarar.
 
@@ -347,7 +382,7 @@ başarısız. Protokol üst sınırı 200 eylemdir.
 
 ### 8.3 Çevrimdışı imzalama (soğuk/sıcak ayrımı)
 
-"Araçlar" sekmesi → "Çevrimdışı imzalama":
+"Araclar" sayfasi → "Çevrimdışı imzalama":
 
 1. Soğuk taraf (ağa bağlanmayan makine): parametreleri girin, oluşturun, imzalayın
 2. QR kod veya dosya olarak çıkarın
@@ -359,7 +394,7 @@ beklesin yayınlandığında geçerli kalır.
 
 ### 8.4 Tasfiye / kapatma
 
-"Araçlar" sekmesi → "Tasfiye". Tasfiye edilebilir tüm adresleri ve sağlıklarını
+"Araclar" sayfasi → "Tasfiye". Tasfiye edilebilir tüm adresleri ve sağlıklarını
 listeler.
 
 Tasfiyede para var: başkasının borcunu ödersiniz ve "ödenen tutar + %5" değerinde
@@ -368,7 +403,7 @@ yarısını işler.
 
 ### 8.5 Depolama anahtarlarını yenileme (operasyon)
 
-"Araçlar" sekmesi → "Yenile".
+"Araclar" sayfasi → "Yenile".
 
 Hacash kontrat durumu kira ödemek zorundadır ve anahtarların süresi dolar.
 **Herkes anahtar yenileyebilir ve ödül alabilir (anahtar başına 0,07 HAC)**.
@@ -381,7 +416,7 @@ Sıradan kullanıcılar bunu dert etmeyebilir — projenin keeper'ı otomatik ye
 ## 9. Kasa temettüleri (pay sahiplerinin mutlaka okuması gereken bölüm)
 
 **serial 4001 (HACDS-SHARE)** tutuyorsanız, cüzdan otomatik olarak altın renkle
-vurgulanmış bir **"Kasa temettüleri"** sekmesi ekler.
+vurgulanmis bir **"Kasa temettuleri"** sayfasi ekler.
 
 ### 9.1 En önemli şey: tutmak ≠ temettü almak
 
@@ -393,7 +428,7 @@ anda" hesaplama yapamaz; bu yüzden tek yol sizden **aktif olarak yatırma
 yapmanızı** istemektir. Böylece paylar kontrat defterine (`sh:<adresiniz>`) girer
 ve ancak o zaman kontrat sizi tanır.
 
-Sekme bunu net biçimde ayırır:
+Sayfa bunu net bicimde ayirir:
 
 | Alan | Anlamı |
 |---|---|
@@ -401,7 +436,7 @@ Sekme bunu net biçimde ayırır:
 | Yatırılmış (faiz işliyor) | Temettüye gerçekten katılan pay adedi |
 | Yatırılmamış (faiz işlemiyor) | Hâlâ cüzdanınızda duran, **temettü almayan** paylar |
 
-**"Yatırılmamış > 0" olduğu sürece** sekmenin altında, bu kısmın temettüye
+**"Yatirilmamis > 0" oldugu surece** sayfanin altinda, bu kısmın temettüye
 katılmadığını söyleyen belirgin bir uyarı ve bir "Hemen yatır" düğmesi çıkar.
 
 ### 9.2 Üç adımlı işlem
@@ -445,7 +480,7 @@ TransferHacFromTo(B→siz) → para gerçekten cüzdanınıza gelir
 İki adımın da yapılması gerekir. **Yalnızca claim'e tıklarsanız para kontratta
 kalır ve cüzdan bakiyeniz değişmez.**
 
-⚠ **Sekmedeki "toplam çekilebilir" değeri claim'den sonra değişmez** — çünkü
+⚠ **Sayfadaki "toplam cekilebilir" degeri claimden sonra degismez** — çünkü
 artış "hesaplanmamış"tan "hesaplanmış, çekilmeye hazır"a geçer; toplam aynı
 kalır. Bu bir hata değildir.
 
@@ -487,7 +522,7 @@ işlem aynı zamanda anahtarınızı da yeniler.
 
 ## 10. Pay devri (OTC atomik işlem)
 
-4001'i başkasına satmak istiyorsanız, "Kasa temettüleri" sekmesinin en altındaki
+4001'i başkasına satmak istiyorsanız, "Kasa temettuleri" sayfasinin en altindaki
 **"Pay devri"** alanını kullanın.
 
 ### 10.1 Neden iki kişinin imzası gerekiyor
@@ -620,12 +655,12 @@ Tüm işlemlerin sonucu ve başarısızlık nedeni alttaki günlük alanına yaz
 
 | Gördüğünüz | Ne anlama gelir | Ne yapmalı |
 |---|---|---|
-| Yetersiz bakiye | Kontrat içi kredi yetersiz | Önce "Fon" sekmesinden yükleme yapın |
+| Yetersiz bakiye | Kontrat içi kredi yetersiz | Once "Fon" sayfasindan yukleme yapin |
 | `resource gas limit exceeded` | Tek kovanın gas sınırı aşıldı | Birkaç işleme bölün; **gas_max'ı artırmak işe yaramaz** |
 | `compute gas limit exceeded` | Aynı şey | Birkaç işleme bölün |
 | `CallNotExist(51)` | Kontratta bu fonksiyon yok | Yönetici fonksiyonlarının tamamı silindi, tıklamayı bırakın |
 | `NotFindContract` | O adreste kontrat yok | Adres yanlış yazılmış (bu turun kontratı `bw2sRC…`) |
-| `StorageNotActive` | Depolama anahtarının süresi dolmuş | "Araçlar" sekmesinden yenileyin |
+| `StorageNotActive` | Depolama anahtarının süresi dolmuş | "Araclar" sayfasinden yenileyin |
 | `state changed` | Bu sırada zincirdeki durum değişti | Yeniden deneyin |
 | `sandbox_per_ip_concurrency_exceeded` | Eşzamanlılık sınırı aşıldı | Birkaç saniye bekleyip yeniden deneyin (düğüm IP başına 2 eşzamanlıya izin verir) |
 | Ağ hatası | Servise ulaşılamıyor | Düğüm adresini ve ağınızı kontrol edin |
@@ -637,11 +672,13 @@ yenile"ye tıklayın.
 
 ### 12.4 Arayüz yazısı çok küçük / çok büyük
 
-Üstteki `−` / `+` ile ayarlayın; `⟲` sıfırlar.
+Ayarlar → "Arayuz" → "Yakinlastirma": `−` / `+` ile ayarlayin, `⟲` sifirlar.
+Dil degistirme de buradadir.
 
-### 12.5 Üç kart kapatılabilir
+### 12.5 Gunluk nerede
 
-Kartların sağ üst köşesindeki `▾` ile.
+Ayarlar → "Cuzdan" → "Gunlugu gor". PC cuzdaninda gunluk normalde kapali bir
+cekimedir; gerektiginde acin.
 
 ---
 
@@ -694,12 +731,12 @@ Kartların sağ üst köşesindeki `▾` ile.
 ## 15. Bir dakikalık hızlı başvuru (yanınızda bulundurun)
 
 ```
-Elmas yatırma:  HACD sekmesi → elmaslarımı yükle → işaretle (en fazla 200) → toplu yatır
-hacds alma:     Fon sekmesi → hacds al → miktar gir → yayınla
-Takas:          Takas sekmesi → yön seç → miktar gir → oluştur → yayınla
-Likidite ekle:  Likidite sekmesi → HAC tarafını gir → hacds otomatik dengelenir → oluştur → yayınla
-Borç alma:      Kredi sekmesi → teminat ekle → borç al → oluştur → yayınla
-Transfer:       Transfer sekmesi → tür seç → adres ve miktar gir → oluştur → yayınla
+Elmas yatırma:  HACD sayfasi → elmaslarımı yükle → işaretle (en fazla 200) → toplu yatır
+hacds alma:     Fon sayfasi → hacds al → miktar gir → yayınla
+Takas:          Takas sayfasi → yön seç → miktar gir → oluştur → yayınla
+Likidite ekle:  Likidite sayfasi → HAC tarafını gir → hacds otomatik dengelenir → oluştur → yayınla
+Borc alma:      Kredi sayfasi → teminat ekle → borç al → oluştur → yayınla
+Transfer:       Transfer sayfasi → tür seç → adres ve miktar gir → oluştur → yayınla
 
 Birimler:  hacds adet alır (1 = 1 tane)
            HAC HAC adedi alır (zincir üstü transferlerde 1:248)
