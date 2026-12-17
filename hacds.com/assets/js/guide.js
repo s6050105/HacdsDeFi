@@ -12,11 +12,16 @@
   const T = k => (window.I18N && window.I18N.t ? window.I18N.t(k) : k);
 
   // 引导步骤（文案走 i18n：guide.sN.t / guide.sN.d；sN.liX 为要点列表）
+  // links: 该步骤的要点渲染成可点击链接（label 走 i18n，href 固定）
   const STEPS = [
     { ico: '◈', t: 'guide.s1.t', d: 'guide.s1.d' },
     { ico: '◉', t: 'guide.s2.t', d: 'guide.s2.d' },
     { ico: '◆', t: 'guide.s3.t', d: 'guide.s3.d' },
-    { ico: '→', t: 'guide.s4.t', d: 'guide.s4.d' },
+    { ico: '→', t: 'guide.s4.t', d: 'guide.s4.d', links: [
+      { key: 'guide.s4.li1', href: '/docs/user-guide/' },
+      { key: 'guide.s4.li2', href: 'https://github.com/s6050105/HacdsDeFi/releases', external: true },
+      { key: 'guide.s4.li3', href: '/whitepaper/' },
+    ] },
   ];
 
   let modal, cur = 0;
@@ -72,10 +77,20 @@
     const s = STEPS[cur];
     const body = modal.querySelector('#guideBody');
     const lis = [];
-    for (let i = 1; i <= 3; i++) {
-      const k = 'guide.s' + (cur + 1) + '.li' + i;
-      const v = T(k);
-      if (v && v !== k) lis.push('<li>' + v + '</li>');
+    if (s.links && s.links.length) {
+      s.links.forEach(lk => {
+        const label = T(lk.key);
+        if (!label || label === lk.key) return;
+        const ext = lk.external ? ' target="_blank" rel="noopener"' : '';
+        lis.push('<li><a class="guide-link-a" href="' + lk.href + '"' + ext + '>' +
+          label + (lk.external ? ' ↗' : '') + '</a></li>');
+      });
+    } else {
+      for (let i = 1; i <= 3; i++) {
+        const k = 'guide.s' + (cur + 1) + '.li' + i;
+        const v = T(k);
+        if (v && v !== k) lis.push('<li>' + v + '</li>');
+      }
     }
     body.innerHTML =
       '<div class="guide-ico">' + s.ico + '</div>' +

@@ -414,6 +414,13 @@ h2.sec-title {
 .guide-desc { font-size: 14.5px; line-height: 1.8; color: var(--text-dim); margin-bottom: var(--sp-3); }
 .guide-list { margin: 0 0 var(--sp-3) var(--sp-5); }
 .guide-list li { font-size: 14px; line-height: 1.8; color: var(--text-dim); margin-bottom: 4px; }
+.guide-link-a {
+  color: var(--blue); font-weight: 500;
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: rgba(74, 158, 255, .45);
+  transition: color .12s, text-decoration-color .12s;
+}
+.guide-link-a:hover { color: var(--text); text-decoration-color: var(--blue); opacity: 1; }
 .guide-foot {
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--sp-3); margin-top: var(--sp-4);
