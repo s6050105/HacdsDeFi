@@ -19,7 +19,7 @@
       // 视频教程页（2026-12-17）
       'tut.eyebrow': '视频教程',
       'tut.title': '常用操作 · 一分钟走一遍',
-      'tut.desc': '中文语音旁白 + 中英双语字幕，分步演示进控制台、连钱包、存钻石、兑换、加流动性、借贷。点「播放」开始；也可点章节跳转。',
+      'tut.desc': '中文版 / English 两版：各自语音旁白，中英双语字幕。15 步演示进控制台、连钱包、存钻石、兑换、加流动性、借贷，以及三个完整案例。点「播放」开始，也可点章节跳转。',
       'tut.chapters': '章节跳转',
       'tut.more': '更多资料',
       'tut.linkGuide': '操作说明书 →',
@@ -566,7 +566,7 @@
       // Video tutorial page (2026-12-17)
       'tut.eyebrow': 'Video tutorial',
       'tut.title': 'Common operations in one minute',
-      'tut.desc': 'Chinese narration with bilingual Chinese/English subtitles. Step-by-step: enter the console, connect a wallet, deposit diamonds, swap, add liquidity and borrow. Press Play or jump to a chapter.',
+      'tut.desc': 'Two editions: Chinese and English, each with its own narration and bilingual Chinese/English subtitles. 15 steps cover the console, wallet connection, deposits, swaps, liquidity, lending and three complete case studies. Press Play or jump to a chapter.',
       'tut.chapters': 'Chapters',
       'tut.more': 'More',
       'tut.linkGuide': 'User guide →',
@@ -1095,7 +1095,7 @@
       // Video tutorial page (2026-12-17)
       'tut.eyebrow': 'Video egitimi',
       'tut.title': 'Yaygin islemler bir dakikada',
-      'tut.desc': 'Cince sesli anlatim + Cince/Ingilizce altyazi. Adim adim: konsola girme, cuzdan baglama, elmas yatirma, takas, likidite ekleme ve borclanma. Oynat tusuna basin veya bolume atlayin.',
+      'tut.desc': 'Iki surum: Cince ve Ingilizce; her biri kendi sesli anlatimi ve Cince/Ingilizce altyazi ile. 15 adimda konsol, cuzdan, yatirma, takas, likidite, kredi ve uc ornek vaka. Oynat tusuna basin veya bolume atlayin.',
       'tut.chapters': 'Bolumler',
       'tut.more': 'Daha fazla',
       'tut.linkGuide': 'Kullanim kilavuzu →',

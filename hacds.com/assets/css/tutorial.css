@@ -173,3 +173,32 @@
   .tv-controls { padding: 10px; }
   .tv-subtitle { padding: 18px 10px 10px; margin-top: -40px; }
 }
+
+/* ---------- 中/英版本切换 ---------- */
+.tv-lang { display: inline-flex; gap: 2px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.tv-lang button { padding: 5px 10px; font-size: 12px; border-radius: 6px; color: var(--text-faint); font-weight: 600; }
+.tv-lang button:hover { color: var(--text-dim); }
+.tv-lang button.on { background: var(--card-hover); color: var(--blue); }
+
+/* ---------- 案例流程图 ---------- */
+.tv-case { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tv-case-hd { color: var(--text); font-weight: 650; font-size: 14px; margin-bottom: 12px; }
+.tv-flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.tv-flow-step {
+  background: var(--bg-elev); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 8px; min-width: 0;
+}
+.tv-flow-step b { display: block; color: var(--blue); font-size: 12px; margin-bottom: 6px; }
+.tv-flow-step span { display: block; color: var(--text-dim); font-size: 11px; line-height: 1.55; word-break: break-word; }
+@media (max-width: 900px) { .tv-flow { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 600px) { .tv-flow { grid-template-columns: repeat(2, 1fr); } }
+
+/* ---------- 字幕主次随版本切换 ---------- */
+.tv-subtitle.en-first .tv-sub-en {
+  font-size: clamp(14px, 1.6vw, 18px); font-weight: 650; color: #fff;
+  text-shadow: 0 2px 6px #000; margin-top: 0; margin-bottom: 3px;
+}
+.tv-subtitle.en-first .tv-sub-zh {
+  font-size: clamp(11px, 1.1vw, 13px); font-weight: 400; color: rgba(255,255,255,.78);
+  text-shadow: 0 2px 6px #000;
+}
