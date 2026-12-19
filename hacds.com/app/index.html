@@ -111,32 +111,64 @@
       </div>
     </section>
 
-    <!-- 协议状态（2026-12-17 独立页：流通通缩 / AMM 池子 / 覆盖率与储备） -->
+    <!-- 协议状态（2026-12-17 独立页：流通通缩 / AMM 池子 / 覆盖率与储备）
+         2026-12-20 排版对齐 PC 端：细行 → 卡片式指标格（.proto-cell / .proto-hero） -->
     <section class="panel hidden" data-panel="proto">
       <div class="proto-groups">
-        <div class="proto-group">
+        <div class="proto-group proto-g-flow proto-hero">
           <div class="pg-title"><span data-i18n="proto.gFlow"></span></div>
           <div class="proto-grid">
-            <div class="proto-row proto-row-hl"><span class="k" data-i18n="circ.circulating"></span><span class="v v-green" id="circDs">—</span></div>
-            <div class="proto-row proto-row-hl"><span class="k" data-i18n="circ.minted"></span><span class="v" id="mintedDs">—</span></div>
-            <div class="proto-row proto-row-hl"><span class="k" data-i18n="circ.burned"></span><span class="v v-red" id="burnedDs">—</span></div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="circ.circulating"></div>
+              <div class="pc-v hl-green" id="circDs">—</div>
+              <div class="pc-sub" data-i18n="circ.circulatingNote"></div>
+            </div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="circ.minted"></div>
+              <div class="pc-v" id="mintedDs">—</div>
+            </div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="circ.burned"></div>
+              <div class="pc-v hl-burn" id="burnedDs">—</div>
+            </div>
           </div>
         </div>
-        <div class="proto-group">
+        <div class="proto-group proto-g-amm">
           <div class="pg-title"><span data-i18n="proto.gAmm"></span></div>
           <div class="proto-grid">
-            <div class="proto-row"><span class="k" data-i18n="app.poolPrice"></span><span class="v" id="pPrice">—</span></div>
-            <div class="proto-row"><span class="k" data-i18n="app.poolHac"></span><span class="v" id="pHac">—</span></div>
-            <div class="proto-row"><span class="k" data-i18n="app.poolDs"></span><span class="v" id="pDs">—</span></div>
-            <div class="proto-row"><span class="k" data-i18n="app.lpTotal"></span><span class="v" id="pLp">—</span></div>
-            <div class="proto-row"><span class="k" data-i18n="app.utilization"></span><span class="v" id="pUtil">—</span></div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="app.poolPrice"></div>
+              <div class="pc-v" id="pPrice">—</div>
+            </div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="app.poolHac"></div>
+              <div class="pc-v" id="pHac">—</div>
+            </div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="app.poolDs"></div>
+              <div class="pc-v" id="pDs">—</div>
+            </div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="app.lpTotal"></div>
+              <div class="pc-v" id="pLp">—</div>
+            </div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="app.utilization"></div>
+              <div class="pc-v" id="pUtil">—</div>
+            </div>
           </div>
         </div>
-        <div class="proto-group">
+        <div class="proto-group proto-g-reserve">
           <div class="pg-title"><span data-i18n="proto.gReserve"></span></div>
           <div class="proto-grid">
-            <div class="proto-row"><span class="k" data-i18n="app.hacdCoverage"></span><span class="v" id="pCov">—</span></div>
-            <div class="proto-row" title="合约内部积分 / 真实链上余额"><span class="k" data-i18n="app.backing"></span><span class="v" id="pBacking">—</span></div>
+            <div class="proto-cell">
+              <div class="pc-k" data-i18n="app.hacdCoverage"></div>
+              <div class="pc-v" id="pCov">—</div>
+            </div>
+            <div class="proto-cell" title="合约内部积分 / 真实链上余额">
+              <div class="pc-k" data-i18n="app.backing"></div>
+              <div class="pc-v" id="pBacking">—</div>
+            </div>
           </div>
         </div>
       </div>
