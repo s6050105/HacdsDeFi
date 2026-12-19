@@ -747,18 +747,70 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
 .kpi.kpi-gold .k-val { color: var(--gold); }
 @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* 协议页（按组分区） */
-.proto-groups { display: flex; flex-direction: column; gap: 14px; }
+/* 协议页（2026-12-20 重排，与 PC 钱包对齐）
+   --------------------------------------------------------------------------
+   原版是 12px 细行，宽屏上左右拉开大片空白。改为卡片式指标格：
+   标签在上、大号数值在下；首组「流通与通缩」为主指标（30px）。
+   -------------------------------------------------------------------------- */
+.proto-groups { display: flex; flex-direction: column; gap: 16px; }
 .proto-group {
   background: var(--card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 14px 16px;
+  border-radius: var(--radius); padding: 18px 20px 20px;
 }
 .proto-group .pg-title {
-  font-weight: 650; font-size: 13px; color: var(--text); margin-bottom: 10px;
+  font-weight: 650; font-size: 15px; color: var(--text); margin-bottom: 14px;
+  display: flex; align-items: center; gap: 10px;
 }
 .proto-group .proto-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
 }
+/* 首组 3 项三等分；储备组 2 项两等分；AMM 组 5 项在宽屏排满一行，避免 4+1 孤格 */
+.proto-group.proto-g-flow .proto-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.proto-group.proto-g-reserve .proto-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.proto-group.proto-g-amm .proto-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 1500px) {
+  .proto-group.proto-g-amm .proto-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+.proto-cell {
+  background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px 14px; min-width: 0;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.proto-cell .pc-k { color: var(--text-dim); font-size: 13px; line-height: 1.4; }
+.proto-cell .pc-v {
+  font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--text);
+  line-height: 1.35; word-break: break-word; font-variant-numeric: tabular-nums;
+}
+.proto-cell .pc-u {
+  font-family: var(--font); font-size: 12px; font-weight: 400;
+  color: var(--text-faint); margin-left: 4px; white-space: nowrap;
+}
+.proto-cell .pc-sub { color: var(--text-faint); font-size: 11.5px; line-height: 1.45; }
+.proto-cell .pc-v.hl-green { color: var(--green); font-weight: 700; }
+.proto-cell .pc-v.hl-burn { color: var(--red); font-weight: 600; }
+
+/* 首组「流通与通缩」：大号主指标 */
+.proto-hero .proto-cell { padding: 16px 18px; background: var(--card-hover); }
+.proto-hero .proto-cell:first-child { border-color: rgba(61, 214, 140, .32); }
+.proto-hero .pc-k { font-size: 13.5px; }
+.proto-hero .pc-v { font-size: 24px; font-weight: 700; line-height: 1.25; }
+.proto-hero .pc-u { font-size: 13px; }
+.proto-hero .pc-sub { font-size: 12px; }
+
+@media (max-width: 1200px) {
+  .proto-group .proto-grid,
+  .proto-group.proto-g-amm .proto-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proto-group.proto-g-flow .proto-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .proto-group .proto-grid,
+  .proto-group.proto-g-flow .proto-grid,
+  .proto-group.proto-g-reserve .proto-grid,
+  .proto-group.proto-g-amm .proto-grid { grid-template-columns: 1fr; }
+}
+
+/* 兼容：其它面板（金库页 / 工具页）仍在用 .proto-row */
 .proto-row {
   display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
   background: var(--bg-elev); border-radius: var(--radius-sm);
