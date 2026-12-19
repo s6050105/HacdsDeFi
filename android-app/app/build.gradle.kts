@@ -21,9 +21,11 @@ android {
         //   输入框标签从 "atoms" 改为 "个"（#3000 是 decimal 0）。
         // v0.2.2（2026-11-12 审计）：密码框全部掩码（keystore 口令、口令钱包
         //   passphrase）；默认节点改为 HTTPS 域名，不再硬编码运维 IP。
+        // v0.4.0（2026-12-19）：以 PC 端 0.4.8 UI 为基准重构整体界面
+        //   （侧滑抽屉三组 11 项导航 / 顶栏地址复制 / 交易历史表格+详情 / 资产/协议页）。
         // versionCode 必须递增才能覆盖安装。
-        versionCode = 12
-        versionName = "0.3.0"
+        versionCode = 13
+        versionName = "0.4.0"
 
         // 只保留 arm64-v8a（D-A4）：正式分发。模拟器为 x86_64，构建时通过 -Pabi=x86_64 覆盖。
         ndk {
