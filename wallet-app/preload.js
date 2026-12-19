@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld('api', {
   // 通用
   // 客户端版本号（来自 package.json / app.getVersion()），供顶栏显示，避免 UI 写死版本漂移
   appVersion: () => ipcRenderer.invoke('app:version'),
+  // 剪贴板写入（2026-12-19）：走主进程 clipboard，绕开被禁用的网页 clipboard 权限
+  clipboardWrite: (text) => ipcRenderer.invoke('clipboard:write', text),
   httpGet: (req) => ipcRenderer.invoke('http:get', req),
   loadCfg: () => ipcRenderer.invoke('cfg:load'),
   saveCfg: (cfg) => ipcRenderer.invoke('cfg:save', cfg),
