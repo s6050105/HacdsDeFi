@@ -14,6 +14,48 @@
   const VAULT_ADDR   = 'duEkx1E3owCP2VhTq6LzvLUGeMJpjZXm4';
   const SHARE_SERIAL = 4001;
 
+  /* 剪贴板 + 复制提示（2026-12-19，与 PC 钱包对齐）
+     网页端 navigator.clipboard 可能需要安全上下文/权限，带兜底。 */
+  async function copyText(text) {
+    const v = String(text == null ? '' : text);
+    if (!v) return false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(v);
+        return true;
+      }
+    } catch (_) { /* 走兜底 */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = v; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) { return false; }
+  }
+  function toastCopy(msg) {
+    let el = document.getElementById('_copyToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = '_copyToast'; el.className = 'copy-toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg || t('common.copied') || '已复制';
+    el.classList.remove('show'); void el.offsetWidth;
+    el.classList.add('show');
+    clearTimeout(el._h);
+    el._h = setTimeout(() => el.classList.remove('show'), 1400);
+  }
+  async function copyAndToast(text) {
+    if (!text) return;
+    const ok = await copyText(text);
+    if (ok) { log(t('common.copied') || '已复制', 'ok'); toastCopy(t('common.copied')); }
+  }
+  /* 暴露给 txhistory.js（它有自己的 IIFE） */
+  window.HacdsCopy = { copyText, copyAndToast, toastCopy };
+
   const S = {
     addr: null,
     tab: 'home',       // 当前页签（2026-12-12 新增首页）
@@ -265,6 +307,16 @@
     const cur = $(".side-item.on");
     const title = $("#pageTitle");
     if (cur && title) title.textContent = cur.dataset.i18n ? t(cur.dataset.i18n) : cur.textContent;
+    // 复制地址（2026-12-19）：顶栏地址旁的 ⧉ 按钮
+    const ac = $("#acctCopy");
+    if (ac) ac.addEventListener("click", () => { const a = $("#acctAddr"); if (a && a.textContent.trim()) copyAndToast(a.textContent.trim()); });
+    // 全局 [data-copy] 委托（交易详情/地址表里的复制按钮复用）
+    document.addEventListener("click", (ev) => {
+      const b = ev.target && ev.target.closest ? ev.target.closest("[data-copy]") : null;
+      if (!b) return;
+      ev.stopPropagation();
+      copyAndToast(b.dataset.copy);
+    });
   }
 
   /** 交易记录页（我的全部流水 + 分类切换）。 */
