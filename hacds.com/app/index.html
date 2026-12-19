@@ -71,6 +71,7 @@
       <span class="page-title" id="pageTitle"></span>
       <div class="titlebar-actions">
         <span class="acct-addr mono-sm" id="acctAddr"></span>
+        <button class="copy-btn" id="acctCopy" data-i18n-title="addr.copy" title="复制地址">⧉</button>
         <button class="btn btn-ghost btn-sm" id="btnRefresh" data-i18n="app.refresh"></button>
       </div>
     </header>
@@ -483,6 +484,16 @@
             <button class="ghost" id="hacdModalClose">✕</button>
           </div>
           <div id="hacdModalBody"></div>
+        </div>
+      </div>
+      <!-- 交易详情弹窗（2026-12-19，与 PC 钱包一致） -->
+      <div class="modal" id="txDetailModal" hidden>
+        <div class="modal-box" style="max-width:560px">
+          <div class="pv-head">
+            <b data-i18n="tx.detail"></b>
+            <button class="ghost" id="txDetailClose">✕</button>
+          </div>
+          <div id="txDetailBody"></div>
         </div>
       </div>
     </section>
