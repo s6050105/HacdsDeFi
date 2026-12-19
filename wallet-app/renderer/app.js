@@ -1535,8 +1535,9 @@ const TX_META = {
   'hac-send':     { key: 'tx.hacSend',    icon: '↑', cls: 'out' },
   'transfer-out': { key: 'tx.transferOut',icon: '↑', cls: 'out' },
   'swap':         { key: 'tx.swap',       icon: '⇄', cls: 'swap'},
-  'swap-buy':     { key: 'tx.swapBuy',    icon: '⇄', cls: 'swap'},
-  'swap-sell':    { key: 'tx.swapSell',   icon: '⇄', cls: 'swap'},
+  /* 2026-12-20：买入/卖出分开配色（之前都归 swap 蓝，看不出方向） */
+  'swap-buy':     { key: 'tx.swapBuy',    icon: '⇄', cls: 'buy'},
+  'swap-sell':    { key: 'tx.swapSell',   icon: '⇄', cls: 'sell'},
   'lp-add':       { key: 'tx.lpAdd',      icon: '↑',cls: 'out' },
   'lp-remove':    { key: 'tx.lpRemove',   icon: '↓',cls: 'in'  },
   'lp-claim':     { key: 'tx.lpClaim',    icon: '★', cls: 'in'  },
@@ -1933,8 +1934,14 @@ async function renderTxList(host, opts = {}) {
       const amtCls = 'tx-amt mono amt-' + (m.cls || 'swap') + (lvl ? ' lv' + lvl : '');
       const feeTxt = fmtTxFee(r.feeParsed);
       const names = (r.names && r.names.length) ? r.names.join(',') : '';
-      // 对手方地址（公共流水里非我发起时，显示发起人 actor）
-      const peer = (r.counterparty || r.actor || '');
+      /* 2026-12-20：对手方列优先显示「交易主体」。
+         和合约交互的记录，counterparty 就是合约地址 —— 一列全是合约，
+         看不出是谁在操作，所以命中合约地址时改显示 actor（发起人）。
+         普通转账（两地址之间）counterparty 不是合约，照常显示对手方。 */
+      const _contract = String((S.cfg && S.cfg.contract) || '').toLowerCase();
+      const _isContract = (a) => !!a && !!_contract && String(a).toLowerCase() === _contract;
+      let peer = (r.counterparty || r.actor || '');
+      if (_isContract(peer) && r.actor) peer = r.actor;
       const peerShown = peer ? addrShort(peer) : '';
       const peerFull = peer ? `<span class="tx-peer" title="${esc(peer)}">${esc(peerShown)}</span>` : '';
       // 公共流水（不是我发起的）标一个淡色来源，避免误会成自己的操作
@@ -2616,7 +2623,10 @@ function renderSwapPage(host) {
           </svg>
         </button>
         <div class="swap-side">
-          <div class="swap-label">${t('swap.to')}</div>
+          <div class="swap-label swap-label-row">
+            <span>${t('swap.to')}</span>
+            <span class="swap-bal"><span id="swBalTo">${t('swap.balanceShort')} —</span></span>
+          </div>
           <div class="swap-row">
             <input class="swap-input mono" id="swOut" type="text" placeholder="0.0" readonly>
             <span class="swap-token" id="swTo">hacds</span>
@@ -2667,32 +2677,37 @@ function renderSwapPage(host) {
   };
 
   /* 可用余额 + 「最大」按钮（2026-12-20）。
-     兑换扣的是**合约内积分**：HAC→hacds 用 bal:hac（S.overview.hacPoints），
-     hacds→HAC 用 due（S.overview.due）。这两个数来自 assetOverview，
-     未解锁 / 还没拉到就显示 —，按钮也不做无效填充。
-     注意 hacds 是 decimal=0 的整数，最大只能填整数部分（向下取整）；
-     HAC 留 8 位小数。 */
-  const availOf = () => {
+     兑换扣的是**合约内积分**：HAC 侧 = bal:hac（S.overview.hacPoints），
+     hacds 侧 = due（S.overview.due）。这两个数来自 assetOverview。
+     两侧都要显示（2026-12-20 用户反馈：只做了「支付」一侧）：
+       #swBalTxt —— 支付侧（可输入方向，带「最大」按钮）
+       #swBalTo  —— 获得侧（只读展示该资产余额，不填输入框）
+     没解锁 / 没拉到数据就显示 —，按钮也不做无效填充。
+     注意 hacds 是 decimal=0 的整数，最大只能填整数部分（向下取整）；HAC 留 8 位小数。 */
+  const balOf = (dir) => {
     const d = S.overview;
     if (!S.unlocked || !d) return null;
-    if (S.swapDir === 0) {
-      return d.hacPoints == null ? null : Number(d.hacPoints) / ATOMS_PER_UNIT;   // zhu → HAC
-    }
-    return d.due == null ? null : Number(d.due);                                   // atoms = 个数
+    if (dir === 0) return d.hacPoints == null ? null : Number(d.hacPoints) / ATOMS_PER_UNIT; // zhu → HAC
+    return d.due == null ? null : Number(d.due);                                              // atoms = 个数
   };
-  function renderSwapBalance() {
-    const el = $('#swBalTxt'); if (!el) return;
-    const v = availOf();
-    const btn = $('#swMax');
-    if (v == null) {
-      el.textContent = t('swap.balanceShort') + ' —';
-      if (btn) btn.disabled = true;
-      return;
-    }
-    if (btn) btn.disabled = false;
-    el.textContent = t('swap.balanceShort') + ' ' + (S.swapDir === 0
+  const availOf = () => balOf(S.swapDir);
+  const balTextOf = (dir) => {
+    const v = balOf(dir);
+    if (v == null) return t('swap.balanceShort') + ' —';
+    return t('swap.balanceShort') + ' ' + (dir === 0
       ? fmt(v, 4) + ' HAC'
       : rawHacds(Math.floor(v), true));
+  };
+  function renderSwapBalance() {
+    const el = $('#swBalTxt');
+    if (el) {
+      const v = availOf();
+      const btn = $('#swMax');
+      el.textContent = balTextOf(S.swapDir);
+      if (btn) btn.disabled = (v == null);
+    }
+    const toEl = $('#swBalTo');
+    if (toEl) toEl.textContent = balTextOf(S.swapDir === 0 ? 1 : 0);
   }
 
   // 实时报价
