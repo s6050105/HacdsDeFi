@@ -39,6 +39,7 @@
       <!-- 账户区（解锁后显示） -->
       <div id="unlockedView" hidden>
         <span id="addr" class="addr clickable" title="点击切换钱包地址">—</span>
+        <button id="addrCopy" class="icon-btn" data-i18n-title="addr.copy" title="复制地址">⧉</button>
         <button id="btnRefresh" class="ghost" data-i18n="acct.refresh">刷新资产</button>
         <button id="btnLock" class="ghost" data-i18n="acct.lockOut">锁定</button>
       </div>
@@ -151,6 +152,9 @@
           <label><span data-i18n="net.node">节点</span> <input id="node" spellcheck="false"></label>
           <label><span data-i18n="net.indexer">索引器</span> <input id="indexer" spellcheck="false" placeholder="http://…:8124"></label>
           <label><span data-i18n="net.contract">合约</span> <input id="contract" spellcheck="false"></label>
+          <div class="net-copy-row">
+            <button id="contractCopy" class="copy-btn" data-i18n-title="addr.copy" title="复制地址" style="margin-left:0">⧉ <span data-i18n="addr.copyContract">复制合约地址</span></button>
+          </div>
         </div>
         <div class="row">
           <button id="saveNet" class="primary" data-i18n="net.save">保存</button>
