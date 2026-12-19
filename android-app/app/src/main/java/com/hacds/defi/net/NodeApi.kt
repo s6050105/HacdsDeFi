@@ -205,6 +205,24 @@ object NodeApi {
         }
     }
 
+    // ---- 交易历史（2026-12-19，与网页端/PC 对齐）----
+    //
+    // 走 api.hacds.com 的 /api/txlist（Cloudflare Worker 转发到索引器 + 补 CORS/HTTPS）。
+    // 返回原始 JSON 列表项：hash/height/ts/kind/fn/amount/unit/amount_out/unit_out/is_zhu/
+    // names/actor/counterparty/params。
+    suspend fun txHistory(apiBase: String, limit: Int, kind: String?, actor: String?): List<JSONObject> {
+        val base = apiBase.trimEnd('/')
+        val sb = StringBuilder("$base/api/txlist?limit=").append(limit)
+        if (!kind.isNullOrBlank()) sb.append("&kind=").append(Http.enc(kind))
+        if (!actor.isNullOrBlank()) sb.append("&actor=").append(Http.enc(actor))
+        val d = Http.getJsonAsync(sb.toString())
+        if (d.optInt("ret", 0) != 0) return emptyList()
+        val arr = d.optJSONArray("list") ?: return emptyList()
+        val out = ArrayList<JSONObject>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+        return out
+    }
+
     // ---- 广播 / 校验 / 翻译 ----
 
     suspend fun broadcast(node: String, hex: String): JSONObject {
