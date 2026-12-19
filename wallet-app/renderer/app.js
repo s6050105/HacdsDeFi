@@ -1532,32 +1532,32 @@ const TX_META = {
   /* 普通地址间转账（2026-12-11 补）——
      索引器原来只认「与合约有关」的 HAC 转账，两个普通地址之间
      的转账被丢弃，钱包里看不到自己的转出记录。 */
-  'hac-send':     { key: 'tx.hacSend',    icon: '→', cls: 'out' },
-  'transfer-out': { key: 'tx.transferOut',icon: '→', cls: 'out' },
+  'hac-send':     { key: 'tx.hacSend',    icon: '↑', cls: 'out' },
+  'transfer-out': { key: 'tx.transferOut',icon: '↑', cls: 'out' },
   'swap':         { key: 'tx.swap',       icon: '⇄', cls: 'swap'},
   'swap-buy':     { key: 'tx.swapBuy',    icon: '⇄', cls: 'swap'},
   'swap-sell':    { key: 'tx.swapSell',   icon: '⇄', cls: 'swap'},
-  'lp-add':       { key: 'tx.lpAdd',      icon: '＋',cls: 'out' },
-  'lp-remove':    { key: 'tx.lpRemove',   icon: '－',cls: 'in'  },
+  'lp-add':       { key: 'tx.lpAdd',      icon: '↑',cls: 'out' },
+  'lp-remove':    { key: 'tx.lpRemove',   icon: '↓',cls: 'in'  },
   'lp-claim':     { key: 'tx.lpClaim',    icon: '★', cls: 'in'  },
-  'hacd-in':      { key: 'tx.hacdIn',     icon: '◆', cls: 'out' },
-  'hacd-out':     { key: 'tx.hacdOut',    icon: '◆', cls: 'in'  },
-  'hacd-recv':    { key: 'tx.hacdRecv',   icon: '◆', cls: 'in'  },
-  'hacd-send':    { key: 'tx.hacdSend',   icon: '◆', cls: 'out' },
-  'asset-in':     { key: 'tx.assetOut',   icon: '→', cls: 'out' },
-  'asset-out':    { key: 'tx.assetIn',    icon: '←', cls: 'in'  },
+  'hacd-in':      { key: 'tx.hacdIn',     icon: '↑', cls: 'out' },
+  'hacd-out':     { key: 'tx.hacdOut',    icon: '↓', cls: 'in'  },
+  'hacd-recv':    { key: 'tx.hacdRecv',   icon: '↓', cls: 'in'  },
+  'hacd-send':    { key: 'tx.hacdSend',   icon: '↑', cls: 'out' },
+  'asset-in':     { key: 'tx.assetOut',   icon: '↑', cls: 'out' },
+  'asset-out':    { key: 'tx.assetIn',    icon: '↓', cls: 'in'  },
   /* 链上资产转账（2026-12-11 补）。
      索引器原来完全不处理 kind=19，所以「从合约提现 hacds」这类记录
      在钱包里永远看不到。现在有数据了，这里补上分类映射。 */
-  'ds-in':        { key: 'tx.dsIn',       icon: '←', cls: 'in'  },
-  'ds-out':       { key: 'tx.dsOut',      icon: '→', cls: 'out' },
-  'share-in':     { key: 'tx.shareIn',    icon: '←', cls: 'in'  },
-  'share-out':    { key: 'tx.shareOut',   icon: '→', cls: 'out' },
-  'stake':        { key: 'tx.stake',      icon: '🔒', cls: 'out' },
-  'unstake':      { key: 'tx.unstake',    icon: '🔓', cls: 'in'  },
-  'claim':        { key: 'tx.claim',      icon: '💰', cls: 'in' },
-  'loan':         { key: 'tx.loan',       icon: '¥', cls: 'in'  },
-  'repay':        { key: 'tx.repay',      icon: '¥', cls: 'out' },
+  'ds-in':        { key: 'tx.dsIn',       icon: '↓', cls: 'in'  },
+  'ds-out':       { key: 'tx.dsOut',      icon: '↑', cls: 'out' },
+  'share-in':     { key: 'tx.shareIn',    icon: '↓', cls: 'in'  },
+  'share-out':    { key: 'tx.shareOut',   icon: '↑', cls: 'out' },
+  'stake':        { key: 'tx.stake',      icon: '↑', cls: 'out' },
+  'unstake':      { key: 'tx.unstake',    icon: '↓', cls: 'in'  },
+  'claim':        { key: 'tx.claim',      icon: '↓', cls: 'in' },
+  'loan':         { key: 'tx.loan',       icon: '↓', cls: 'in'  },
+  'repay':        { key: 'tx.repay',      icon: '↑', cls: 'out' },
   'contract-call':{ key: 'tx.contractCall', icon: '⚙', cls: 'swap'},
   /* 续租 / 充值键（2026-12-12）。
      这类是 keeper 或协议自身的运维操作，不是用户的资金动作。
@@ -1636,6 +1636,24 @@ function fmtTxTime(ts) {
   return sameDay
     ? `${p(d.getHours())}:${p(d.getMinutes())}`
     : `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * 金额量级分级（2026-12-20）：用于把「大额」在列表里加粗放大。
+ * 返回 0=普通 / 1=中等 / 2=大额。
+ *
+ * 阈值按各资产的真实量级定：
+ *   HAC     —— 钱包日常转账多在 0.01 ~ 几百，≥100 算大额，≥1 算中等
+ *   hacds   —— decimal=0，动辄上亿，≥1 亿算大额，≥1000 万算中等
+ * isZhu 表示金额是 zhu 整数（需 ÷1e8 换成 HAC）。
+ */
+function txAmtLevel(amount, unit, isZhu) {
+  const n = Number(amount);
+  if (!isFinite(n) || n <= 0) return 0;
+  const v = (unit === 'HAC' && isZhu) ? n / 1e8 : n;
+  if (unit === 'HAC') return v >= 100 ? 2 : v >= 1 ? 1 : 0;
+  if (unit === 'hacds') return v >= 1e8 ? 2 : v >= 1e7 ? 1 : 0;
+  return v >= 1e6 ? 1 : 0;
 }
 
 /**
@@ -1909,6 +1927,10 @@ async function renderTxList(host, opts = {}) {
       } else if (!amt && r.params && r.params.length) {
         amt = '参数 ' + r.params.join(', ');
       }
+      /* 金额分级 + 方向色（2026-12-20）：转入绿、转出暖色、兑换蓝；
+         大额加粗放大（.lv2），中等略加粗（.lv1）。 */
+      const lvl = txAmtLevel(r.amount, r.unit, r.isZhu);
+      const amtCls = 'tx-amt mono amt-' + (m.cls || 'swap') + (lvl ? ' lv' + lvl : '');
       const feeTxt = fmtTxFee(r.feeParsed);
       const names = (r.names && r.names.length) ? r.names.join(',') : '';
       // 对手方地址（公共流水里非我发起时，显示发起人 actor）
@@ -1933,8 +1955,8 @@ async function renderTxList(host, opts = {}) {
           ${names && peerShown ? `<span class="tx-sub">${esc(names)}</span>` : ''}
           ${whoElse}
         </span>
-        <span class="tx-col-type"><span class="tx-badge ${m.cls}">${m.icon} ${esc(t(m.key))}</span></span>
-        <span class="tx-col-amt">${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : '<span class="muted">—</span>'}</span>
+        <span class="tx-col-type"><span class="tx-badge ${m.cls}">${esc(t(m.key))}</span></span>
+        <span class="tx-col-amt">${amt ? `<span class="${amtCls}">${esc(amt)}</span>` : '<span class="muted">—</span>'}</span>
         <span class="tx-col-fee">${feeTxt ? `<span class="tx-fee">${t('tx.fee')} ${esc(feeTxt)}</span>` : '<span class="muted">—</span>'}</span>
         <span class="tx-col-time"><span class="tx-time">${esc(fmtTxTime(r.ts))}</span></span>
         <span class="tx-go" aria-hidden="true">↗</span>
@@ -2576,7 +2598,13 @@ function renderSwapPage(host) {
       <div class="card-hd">${t('swap.title')}</div>
       <div class="swap-box">
         <div class="swap-side">
-          <div class="swap-label">${t('swap.from')}</div>
+          <div class="swap-label swap-label-row">
+            <span>${t('swap.from')}</span>
+            <span class="swap-bal">
+              <span id="swBalTxt">${t('swap.balanceShort')} —</span>
+              <button class="swap-max" id="swMax" type="button">${t('swap.max')}</button>
+            </span>
+          </div>
           <div class="swap-row">
             <input class="swap-input mono" id="swIn" type="text" placeholder="0.0" inputmode="decimal">
             <span class="swap-token" id="swFrom">HAC</span>
@@ -2634,8 +2662,38 @@ function renderSwapPage(host) {
     $('#swTo').textContent   = S.swapDir === 0 ? 'hacds' : 'HAC';
     $('#swIn').value = '';
     $('#swOut').value = '';
+    renderSwapBalance();
     recalc();
   };
+
+  /* 可用余额 + 「最大」按钮（2026-12-20）。
+     兑换扣的是**合约内积分**：HAC→hacds 用 bal:hac（S.overview.hacPoints），
+     hacds→HAC 用 due（S.overview.due）。这两个数来自 assetOverview，
+     未解锁 / 还没拉到就显示 —，按钮也不做无效填充。
+     注意 hacds 是 decimal=0 的整数，最大只能填整数部分（向下取整）；
+     HAC 留 8 位小数。 */
+  const availOf = () => {
+    const d = S.overview;
+    if (!S.unlocked || !d) return null;
+    if (S.swapDir === 0) {
+      return d.hacPoints == null ? null : Number(d.hacPoints) / ATOMS_PER_UNIT;   // zhu → HAC
+    }
+    return d.due == null ? null : Number(d.due);                                   // atoms = 个数
+  };
+  function renderSwapBalance() {
+    const el = $('#swBalTxt'); if (!el) return;
+    const v = availOf();
+    const btn = $('#swMax');
+    if (v == null) {
+      el.textContent = t('swap.balanceShort') + ' —';
+      if (btn) btn.disabled = true;
+      return;
+    }
+    if (btn) btn.disabled = false;
+    el.textContent = t('swap.balanceShort') + ' ' + (S.swapDir === 0
+      ? fmt(v, 4) + ' HAC'
+      : rawHacds(Math.floor(v), true));
+  }
 
   // 实时报价
   const recalc = () => {
@@ -2685,6 +2743,16 @@ function renderSwapPage(host) {
 
   $('#swIn').addEventListener('input', recalc);
   $('#swFlip').onclick = () => { S.swapDir = S.swapDir === 0 ? 1 : 0; syncDir(); };
+  $('#swMax').onclick = () => {
+    const v = availOf();
+    if (v == null) return;
+    // HAC 保留 8 位小数（zhu 精度）；hacds 是 decimal=0 整数，向下取整
+    const txt = S.swapDir === 0
+      ? (v > 0 ? v.toFixed(8).replace(/\.?0+$/, '') : '0')
+      : String(Math.floor(v));
+    $('#swIn').value = txt;
+    recalc();
+  };
   $('#swGoFund').onclick = () => goTab('fund');
 
   // 执行兑换
@@ -2721,6 +2789,18 @@ function renderSwapPage(host) {
   };
 
   syncDir();
+
+  // 余额是异步来的（S.overview 可能在打开页面后才到）：到了就刷新显示
+  if (S.unlocked && S.overview) renderSwapBalance();
+  else if (S.unlocked) {
+    window.api.assetOverview({ node: S.cfg.node, contract: S.cfg.contract, address: S.addr })
+      .then(r => {
+        if (r && r.ok) {
+          S.overview = r.data;
+          if (document.querySelector('#swBalTxt')) renderSwapBalance();
+        }
+      }).catch(() => {});
+  }
 }
 
 /**
