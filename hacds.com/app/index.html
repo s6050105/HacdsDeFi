@@ -213,7 +213,10 @@
               </svg>
             </button>
             <div class="swap-side">
-              <div class="swap-label" data-i18n="app.to"></div>
+              <div class="swap-label swap-label-row">
+                <span data-i18n="app.to"></span>
+                <span class="swap-bal"><span id="swapBalTo">—</span></span>
+              </div>
               <div class="swap-row">
                 <input class="swap-input mono" id="swapOut" type="text" placeholder="0.0" readonly>
                 <span class="swap-token" id="swapToSym">hacds</span>
@@ -514,26 +517,6 @@
         <div class="tx-list" id="hacdTxList"><div class="muted" data-i18n="tx.loading"></div></div>
       </div>
 
-      <!-- 钻石详情弹窗（点卡片时打开，不占布局） -->
-      <div class="modal" id="hacdModal" hidden>
-        <div class="modal-box" style="max-width:520px">
-          <div class="pv-head">
-            <b data-i18n="app.hacdDetail"></b>
-            <button class="ghost" id="hacdModalClose">✕</button>
-          </div>
-          <div id="hacdModalBody"></div>
-        </div>
-      </div>
-      <!-- 交易详情弹窗（2026-12-19，与 PC 钱包一致） -->
-      <div class="modal" id="txDetailModal" hidden>
-        <div class="modal-box" style="max-width:560px">
-          <div class="pv-head">
-            <b data-i18n="tx.detail"></b>
-            <button class="ghost" id="txDetailClose">✕</button>
-          </div>
-          <div id="txDetailBody"></div>
-        </div>
-      </div>
     </section>
 
     <!-- 资金：HAC / hacds 与合约的充提 -->
@@ -704,6 +687,30 @@
     <div class="app-log" id="appLog"></div>
   </div>
   </div><!-- /.app-main-col -->
+
+  <!-- 弹窗移到 panel 外（2026-12-20）：原来放在 data-panel="hacd" 的 section 里，
+       切到 home/swap 时该 section 是 .hidden（display:none），fixed 弹窗被祖先隐藏，
+       导致首页和兑换页的交易历史点详情要点回 HACD 才显示。 -->
+  <!-- 钻石详情弹窗（点卡片时打开，不占布局） -->
+  <div class="modal" id="hacdModal" hidden>
+    <div class="modal-box" style="max-width:520px">
+      <div class="pv-head">
+        <b data-i18n="app.hacdDetail"></b>
+        <button class="ghost" id="hacdModalClose">✕</button>
+      </div>
+      <div id="hacdModalBody"></div>
+    </div>
+  </div>
+  <!-- 交易详情弹窗（2026-12-19，与 PC 钱包一致） -->
+  <div class="modal" id="txDetailModal" hidden>
+    <div class="modal-box" style="max-width:560px">
+      <div class="pv-head">
+        <b data-i18n="tx.detail"></b>
+        <button class="ghost" id="txDetailClose">✕</button>
+      </div>
+      <div id="txDetailBody"></div>
+    </div>
+  </div>
 </main>
 
 <script src="/assets/js/config.js?v=1797445677"></script>
