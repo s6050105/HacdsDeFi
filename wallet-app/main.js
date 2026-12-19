@@ -1185,9 +1185,15 @@ handle('wallet:list', async () => {
     const d = walletsDir();
     return { ok: true, files: fs.readdirSync(d).filter(f => f.endsWith('.json'))
       .map(f => {
-        let a = '';
-        try { a = JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')).address || ''; } catch {}
-        return { file: f, path: path.join(d, f), address: a };
+        let a = '', label = '';
+        try {
+          const j = JSON.parse(fs.readFileSync(path.join(d, f), 'utf8'));
+          a = j.address || '';
+          // 2026-12-20：带出 label —— 之前只返回 address，重命名写进文件也不显示，
+          //   界面永远「—」，看起来像重命名失败。
+          label = typeof j.label === 'string' ? j.label : '';
+        } catch {}
+        return { file: f, path: path.join(d, f), address: a, label };
       }) };
   } catch (e) { return { ok: false, error: String(e) }; }
 });
