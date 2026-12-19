@@ -504,6 +504,23 @@
     }
   }
 
+  /**
+   * 协议页指标格写值：数字大号 + 单位小号（2026-12-20 排版对齐 PC 端）。
+   * 与 PC 端 cell() 同一口径：末尾的 HAC / hacds / HAC/hacds 拆成 .pc-u。
+   */
+  function setProtoCell(el, txt) {
+    if (!el) return;
+    const s = String(txt == null ? '—' : txt);
+    const m = s.match(/^(.*?)\s+(HAC\/hacds|HAC|hacds)$/);
+    if (!m) { el.textContent = s; return; }
+    el.innerHTML = '';
+    el.appendChild(document.createTextNode(m[1] + ' '));
+    const u = document.createElement('span');
+    u.className = 'pc-u';
+    u.textContent = m[2];
+    el.appendChild(u);
+  }
+
   /** 把协议状态字段写进「协议」页与首页「合约池 HACD」KPI（公开数据）。 */
   function renderProtoFields(p) {
     if (!p) return;
@@ -511,11 +528,11 @@
     // 合约池 HACD —— 合约持有的钻石总数
     const poolEl = $('#balPool');
     if (poolEl) poolEl.textContent = (p.hacdCount != null) ? p.hacdCount : '—';
-    if (p.ammHac != null && $('#pHac')) $('#pHac').textContent = API.fmt(Number(p.ammHac) / 1e8, 4);
-    if (p.ammDs != null && $('#pDs')) $('#pDs').textContent = API.fmtDs(p.ammDs);
-    if (p.lpTotal != null && $('#pLp')) $('#pLp').textContent = API.fmtBig(p.lpTotal);
-    if (p.utilization != null && $('#pUtil')) $('#pUtil').textContent = API.fmtBps(p.utilization, 1);
-    if (p.coverage != null && $('#pCov')) $('#pCov').textContent = API.fmtBps(p.coverage, 1);
+    if (p.ammHac != null) setProtoCell($('#pHac'), API.fmt(Number(p.ammHac) / 1e8, 4) + ' HAC');
+    if (p.ammDs != null) setProtoCell($('#pDs'), API.fmtDs(p.ammDs) + ' hacds');
+    if (p.lpTotal != null) setProtoCell($('#pLp'), API.fmtBig(p.lpTotal));
+    if (p.utilization != null) setProtoCell($('#pUtil'), API.fmtBps(p.utilization, 1));
+    if (p.coverage != null) setProtoCell($('#pCov'), API.fmtBps(p.coverage, 1));
     /* 池价（2026-12-12 修）。
        ⚠ 不要用合约 pool_price() 的返回值 —— 合约里是整数除法，
          池价 1.7e-8 这种小比值直接被截成 0 或 1。用两个储备自己算。
@@ -529,15 +546,18 @@
     if (priceEl) {
       if (isFinite(ph) && isFinite(pd) && ph > 0 && pd > 0) {
         const price = (ph / 1e8) / pd;       // HAC / hacds
-        priceEl.textContent = price < 1e-6
-          ? price.toExponential(4)
-          : price.toFixed(8);
+        const txt = price < 1e-6 ? price.toExponential(4) : price.toFixed(8);
+        setProtoCell(priceEl, txt + ' HAC/hacds');
       } else {
         priceEl.textContent = '—';
       }
     }
-    // 公开 KPI 网格（未连接首页）
-    pk('#pkPrice', priceEl ? priceEl.textContent : '—');
+    // 公开 KPI 网格（未连接首页）：textContent，不要带 .pc-u 的 HTML
+    pk('#pkPrice', (() => {
+      if (!(isFinite(ph) && isFinite(pd) && ph > 0 && pd > 0)) return '—';
+      const price = (ph / 1e8) / pd;
+      return price < 1e-6 ? price.toExponential(4) : price.toFixed(8);
+    })());
     pk('#pkPoolHac', p.ammHac != null ? API.fmt(Number(p.ammHac) / 1e8, 4) : '—');
     pk('#pkPoolDs', p.ammDs != null ? API.fmtDs(p.ammDs) : '—');
     pk('#pkLp', p.lpTotal != null ? API.fmtBig(p.lpTotal) : '—');
@@ -938,11 +958,9 @@
     if (!circEl && !mintEl && !burnEl) return;
     try {
       const c = await API.circulationDs(S.addr || undefined);
-      if (mintEl) mintEl.textContent = API.fmtDs(c.mintedDs) + ' hacds';
-      if (burnEl) burnEl.textContent = API.fmtDs(c.burnedDs) + ' hacds';
-      if (circEl) {
-        circEl.textContent = c.circDs != null ? API.fmtDs(c.circDs) + ' hacds' : '—';
-      }
+      setProtoCell(mintEl, API.fmtDs(c.mintedDs) + ' hacds');
+      setProtoCell(burnEl, API.fmtDs(c.burnedDs) + ' hacds');
+      setProtoCell(circEl, c.circDs != null ? API.fmtDs(c.circDs) + ' hacds' : '—');
       const pkCirc = $('#pkCirc');
       if (pkCirc) pkCirc.textContent = c.circDs != null ? API.fmtDs(c.circDs) : '—';
     } catch (e) {
