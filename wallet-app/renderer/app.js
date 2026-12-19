@@ -1405,7 +1405,7 @@ async function loadAddrTable(withBalance) {
     const cur = (f.address === S.addr);
     const bal = S.addrBal[f.address];
     return `<tr class="${cur ? 'addr-row-hl' : ''}">
-      <td class="addr-col" title="${esc(f.path)}">${esc(f.address || '?')}
+      <td class="addr-col" title="${esc(f.path)}">${esc(f.address || '?')}${copyBtn(f.address)}
         ${cur ? ` <span class="admin-badge">${esc(t('w.current'))}</span>` : ''}</td>
       <td class="mono">${bal && bal.hac != null ? esc(fmt(hacToNum(bal.hac), 4)) : '<span class="muted">—</span>'}</td>
       <td class="mono">${bal && bal.diamondCount != null ? esc(String(bal.diamondCount)) : '<span class="muted">—</span>'}</td>
@@ -1865,7 +1865,24 @@ async function renderTxList(host, opts = {}) {
       host.innerHTML = `<div class="muted">${scanning ? t('tx.scanning') : t('home.recentEmpty')}</div>`;
       return;
     }
-    host.innerHTML = list.map((r, idx) => {
+    /* 列表改成表格样式（2026-12-19，参考区块浏览器）。
+       每行多列：对手方地址（截断+可复制）/ 彩色类型徽标 / 金额 / 手续费 / 时间 / 详情箭头。
+       窄屏用 CSS 隐藏次要列，不挤在一起。 */
+    const addrShort = (a) => {
+      const s = String(a || '');
+      if (!s) return '';
+      return s.length > 16 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
+    };
+    const head = `<div class="tx-head">
+      <span class="tx-icon"></span>
+      <span class="tx-col-peer">${esc(t('tx.hPeer'))}</span>
+      <span class="tx-col-type">${esc(t('tx.hType'))}</span>
+      <span class="tx-col-amt">${esc(t('tx.hAmt'))}</span>
+      <span class="tx-col-fee">${esc(t('tx.hFee'))}</span>
+      <span class="tx-col-time">${esc(t('tx.hTime'))}</span>
+      <span class="tx-go"></span>
+    </div>`;
+    host.innerHTML = head + list.map((r, idx) => {
       const m = TX_META[r.kind] || TX_META.other;
       /* 双向金额（2026-12-10）：swap 记录带 amountOut/unitOut，
          显示成「投入 → 保底产出」，比单个数字信息量大得多。
@@ -1880,6 +1897,10 @@ async function renderTxList(host, opts = {}) {
       }
       const feeTxt = fmtTxFee(r.feeParsed);
       const names = (r.names && r.names.length) ? r.names.join(',') : '';
+      // 对手方地址（公共流水里非我发起时，显示发起人 actor）
+      const peer = (r.counterparty || r.actor || '');
+      const peerShown = peer ? addrShort(peer) : '';
+      const peerFull = peer ? `<span class="tx-peer" title="${esc(peer)}">${esc(peerShown)}</span>` : '';
       // 公共流水（不是我发起的）标一个淡色来源，避免误会成自己的操作
       const whoElse = (dataScope === 'pool' && r.mine === false && r.actor)
         ? `<span class="tx-actor">${esc(String(r.actor).slice(0, 10))}…</span>` : '';
@@ -1893,15 +1914,16 @@ async function renderTxList(host, opts = {}) {
       const recEnc = encodeURIComponent(JSON.stringify(r));
       return `<div class="tx-row" data-rec="${recEnc}" title="${esc(t('tx.clickDetail'))}">
         <span class="tx-icon ${m.cls}">${m.icon}</span>
-        <span class="tx-main">
-          <span class="tx-title">${esc(t(m.key))}${whoElse}</span>
-          ${names ? `<span class="tx-sub">${esc(names)}</span>` : ''}
-          ${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : ''}
+        <span class="tx-col-peer">
+          ${peerFull || `<span class="tx-peer muted" title="—">${esc(names || '—')}</span>`}
+          ${names && peerShown ? `<span class="tx-sub">${esc(names)}</span>` : ''}
+          ${whoElse}
         </span>
-        <span class="tx-side">
-          <span class="tx-time">${esc(fmtTxTime(r.ts))}</span>
-          ${feeTxt ? `<span class="tx-fee">${t('tx.fee')} ${esc(feeTxt)}</span>` : ''}
-        </span>
+        <span class="tx-col-type"><span class="tx-badge ${m.cls}">${m.icon} ${esc(t(m.key))}</span></span>
+        <span class="tx-col-amt">${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : '<span class="muted">—</span>'}</span>
+        <span class="tx-col-fee">${feeTxt ? `<span class="tx-fee">${t('tx.fee')} ${esc(feeTxt)}</span>` : '<span class="muted">—</span>'}</span>
+        <span class="tx-col-time"><span class="tx-time">${esc(fmtTxTime(r.ts))}</span></span>
+        <span class="tx-go" aria-hidden="true">↗</span>
       </div>`;
     }).join('');
 
@@ -2077,28 +2099,56 @@ function showTxModal(r) {
   if (!body || !modal) return;
 
   const m = TX_META[r.kind] || TX_META.other;
-  const row = (k, v) => (v == null || v === '')
-    ? '' : `<div class="det-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`;
+  /* 2026-12-19：详情改成「区块浏览器」风格（参考截图）。
+     左侧彩色类型徽标 + 大金额；下面是被描边卡片包起来的字段表，
+     地址/哈希带复制按钮，方便核对与分享。 */
+  // 表格行：label + 值（值可带复制按钮）。vHtml 是已转义的 HTML。
+  const rowH = (k, vHtml) => (vHtml == null || vHtml === '')
+    ? '' : `<div class="txd-row"><span class="txd-k">${esc(k)}</span><span class="txd-v">${vHtml}</span></div>`;
+  const txt = (s) => esc(s == null ? '' : String(s));
+  const copyable = (s) => {
+    const v = String(s == null ? '' : s);
+    if (!v) return '';
+    return `<span class="txd-copyable"><span class="txd-code">${esc(v)}</span>${copyBtn(v)}</span>`;
+  };
 
   const d = r.ts ? new Date(Number(r.ts) * 1000) : null;
   const timeStr = d ? d.toLocaleString() : '';
 
+  // 金额（含双向 amountOut），复用列表的格式化逻辑
+  let amt = fmtTxAmount(r.amount, r.unit, r.isZhu);
+  if (r.amountOut != null && r.amountOut !== '') {
+    amt = fmtTxAmount(r.amount, r.unit, r.isZhu) + ' → ' +
+          fmtTxAmount(r.amountOut, r.unitOut, r.isZhu);
+  }
+
+  const rows = [
+    rowH(t('tx.dType'), `<span class="txd-badge ${m.cls}">${m.icon} ${txt(t(m.key))}</span>`),
+    r.fn ? rowH(t('tx.dFn'), copyable(r.fn)) : '',
+    amt ? rowH(t('tx.dAmount'), `<span class="txd-amt mono">${txt(amt)}</span>`) : '',
+    (r.names && r.names.length) ? rowH(t('tx.dNames'), txt(r.names.join(', '))) : '',
+    r.dir ? rowH(t('tx.dDir'), txt(r.dir === 'in' ? t('tx.dirIn') : t('tx.dirOut'))) : '',
+    r.counterparty ? rowH(t('tx.dCounter'), copyable(r.counterparty)) : '',
+    r.actor ? rowH(t('tx.dActor'), copyable(r.actor)) : '',
+    fmtTxFee(r.feeParsed) ? rowH(t('tx.dFee'), txt(fmtTxFee(r.feeParsed))) : '',
+    r.height ? rowH(t('tx.dHeight'), `<span class="mono">${esc(String(r.height))}</span>`) : '',
+    timeStr ? rowH(t('tx.dTime'), txt(timeStr)) : '',
+    r.hash ? rowH(t('tx.dHash'), copyable(r.hash)) : '',
+    (r.params && r.params.length) ? rowH(t('tx.dParams'), copyable(r.params.join(', '))) : '',
+  ].filter(Boolean).join('');
+
   body.innerHTML =
-    `<div class="det" style="font-size:12.5px">
-      ${row(t('tx.dType'), t(m.key))}
-      ${row(t('tx.dAmount'), fmtTxAmount(r.amount, r.unit))}
-      ${r.names && r.names.length ? row(t('tx.dNames'), r.names.join(', ')) : ''}
-      ${row(t('tx.dDir'), r.dir === 'in' ? t('tx.dirIn') : t('tx.dirOut'))}
-      ${row(t('tx.dCounter'), r.counterparty)}
-      ${row(t('tx.dFee'), fmtTxFee(r.feeParsed))}
-      ${row(t('tx.dHeight'), r.height)}
-      ${row(t('tx.dTime'), timeStr)}
-      ${row(t('tx.dHash'), r.hash)}
-      ${r.actor ? row(t('tx.dActor'), r.actor) : ''}
-     </div>
-     <div class="muted" style="margin-top:10px;font-size:11.5px;word-break:break-all">
-       ${esc(r.hash)}
-     </div>`;
+    `<div class="txd">
+      <div class="txd-head">
+        <span class="txd-ico ${m.cls}">${m.icon}</span>
+        <div class="txd-head-main">
+          <div class="txd-title">${txt(t(m.key))}</div>
+          ${amt ? `<div class="txd-amt-big mono">${txt(amt)}</div>` : ''}
+        </div>
+        <div class="txd-time">${txt(timeStr)}</div>
+      </div>
+      <div class="txd-rows">${rows}</div>
+    </div>`;
   modal.hidden = false;
 }
 
@@ -4117,6 +4167,15 @@ async function doOtcSignOther() {
 }
 
 async function copyToClipboard(text) {
+  /* 2026-12-19：优先走主进程 clipboard（不被网页权限策略拦截，win32/mac 都稳）。
+     navigator.clipboard 在 file:// + 权限一律 deny 的环境下会抛异常，
+     execCommand 兜底在 Electron 里也不可靠，所以先试 IPC。 */
+  try {
+    if (window.api && window.api.clipboardWrite) {
+      const r = await window.api.clipboardWrite(text);
+      if (r && r.ok) return;
+    }
+  } catch (_) { /* 继续兜底 */ }
   try { await navigator.clipboard.writeText(text); }
   catch (e) {
     // 兜底：创建临时 textarea
@@ -4126,6 +4185,49 @@ async function copyToClipboard(text) {
     document.body.removeChild(ta);
   }
 }
+
+/** 复制文本并弹日志（2026-12-19 通用）：点一下按钮复制到剪贴板 + toast 反馈。 */
+async function copyAndToast(text) {
+  if (!text) return;
+  await copyToClipboard(String(text));
+  log(t('common.copied'), 'ok');
+  toastCopy(t('common.copied'));
+}
+
+/** 短暂悬浮提示「已复制」。不依赖外部库，挂到 body 上用 CSS 动画消失。 */
+function toastCopy(msg) {
+  let el = document.getElementById('_copyToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = '_copyToast';
+    el.className = 'copy-toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg || t('common.copied');
+  el.classList.remove('show');
+  // 强制重排让动画重新开始
+  void el.offsetWidth;
+  el.classList.add('show');
+  clearTimeout(el._h);
+  el._h = setTimeout(() => el.classList.remove('show'), 1400);
+}
+
+/** 生成一个行内复制小按钮（2026-12-19）。
+ *  data-copy 携带要复制的值；全局点击委托统一处理。 */
+function copyBtn(text) {
+  const v = String(text == null ? '' : text);
+  if (!v) return '';
+  return `<button class="copy-btn" data-copy="${esc(v)}" title="${esc(t('addr.copy'))}">⧉</button>`;
+}
+
+/* 全局复制委托：任何 [data-copy] 点击都复制到剪贴板（2026-12-19）。
+   用事件委托避免每处重复绑定；preventDefault 防止触发行/卡片点击。 */
+document.addEventListener('click', (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('[data-copy]') : null;
+  if (!b) return;
+  ev.stopPropagation();
+  copyAndToast(b.dataset.copy);
+});
 
 function renderVaultPage(host) {
   const wrap = document.createElement('div');
@@ -5142,7 +5244,7 @@ function showPreview(res) {
   } else note.hidden = true;
 }
 $('#pvClose').onclick = () => { $('#preview').hidden = true; S.pending = null; };
-$('#pvCopy').onclick = async () => { await navigator.clipboard.writeText($('#pvHex').value); log(t('common.copied'), 'ok'); };
+$('#pvCopy').onclick = async () => { await copyAndToast($('#pvHex').value); };
 $('#pvSave').onclick = () => {
   const blob = new Blob([$('#pvHex').value + '\n'], { type:'text/plain' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -5384,6 +5486,8 @@ $('#btnExportKey').onclick = async () => {
 };
 // 点击顶部钱包地址 → 直接弹出可切换地址列表（热切换，无需先进「钱包管理」）
 // 复用 #mBody 的 data-act="open" 委托：选中即输密码解锁目标地址。
+// 顶栏地址旁的「复制地址」按钮（2026-12-19）
+if ($('#addrCopy')) $('#addrCopy').onclick = () => { if (S.addr) copyAndToast(S.addr); };
 $('#addr').onclick = async () => {
   if (!S.addr) return;
   const r = await window.api.walletList();
@@ -5394,7 +5498,7 @@ $('#addr').onclick = async () => {
     return '<tr>' +
       // ⚠ 2026-11-15 审计 B-2：address / label / path 来自 keystore 文件，
       //   是本地数据但仍可能被篡改后注入。全部转义（原实现裸拼 innerHTML 与属性）。
-      '<td class="mono">' + esc(f.address || '?') +
+      '<td class="mono">' + esc(f.address || '?') + copyBtn(f.address) +
         (cur ? ' <span class="admin-badge">' + t('w.current') + '</span>' : '') + '</td>' +
       '<td>' + (f.label ? esc(f.label) : '<span class="muted">—</span>') + '</td>' +
       '<td>' + (cur
@@ -5414,7 +5518,7 @@ $('#btnWalletMgr').onclick = async () => {
     const cur = (f.address === S.addr);
     return '<tr>' +
       // ⚠ 2026-11-15 审计 B-2：同上，全部转义
-      '<td class="mono">' + esc(f.address || '?') + (cur ? ' <span class="admin-badge">' + t('w.current') + '</span>' : '') + '</td>' +
+      '<td class="mono">' + esc(f.address || '?') + copyBtn(f.address) + (cur ? ' <span class="admin-badge">' + t('w.current') + '</span>' : '') + '</td>' +
       '<td>' + (f.label ? esc(f.label) : '<span class="muted">—</span>') + '</td>' +
       '<td><button data-path="' + esc(f.path) + '" data-act="open">' + (cur ? t('w.relock') : t('w.switch')) + '</button>' +
           '<button data-path="' + esc(f.path) + '" data-act="rename">' + t('w.rename') + '</button>' +
@@ -5990,7 +6094,7 @@ function showHacdModal(i) {
         row(t('hacd.namelit'), i.dims && i.dims.nameliteral) +
         row(t('hacd.numlit'), i.dims && i.dims.numberliteral) +
         row(t('hacd.vg'), i.visual_gene) +
-        row(t('hacd.owner'), i.belong) +
+        (i.belong ? `<div class="det-row"><span class="k">${esc(t('hacd.owner'))}</span><span class="v">${esc(i.belong)}${copyBtn(i.belong)}</span></div>` : '') +
         (i.inscriptions && i.inscriptions.length ? row(t('hacd.insc'), i.inscriptions.join(', ')) : '') +
       '</div>' +
     '</div>';
@@ -6251,6 +6355,9 @@ function initSettings() {
   // 钱包管理（设置页内第二个按钮）
   const m2 = $('#btnWalletMgr2');
   if (m2) m2.onclick = () => { const m = $('#btnWalletMgr'); if (m) m.click(); };
+  // 复制合约地址（2026-12-19）：读取输入框当前值
+  const cc = $('#contractCopy');
+  if (cc) cc.onclick = () => { const v = ($('#contract') && $('#contract').value || '').trim(); if (v) copyAndToast(v); };
 }
 
 // ===================== 启动 =====================
