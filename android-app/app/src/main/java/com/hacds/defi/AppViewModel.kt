@@ -713,6 +713,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return WalletSession.keyHex
     }
 
+    // ---- 合约池 HACD 数量（2026-12-19，概览/协议页的公开指标）----
+    private val _poolHacdCount = MutableStateFlow<Int?>(null)
+    val poolHacdCount: StateFlow<Int?> = _poolHacdCount.asStateFlow()
+    fun refreshPoolHacdCount() {
+        val c = _cfg.value
+        viewModelScope.launch {
+            runCatching { _poolHacdCount.value = NodeApi.balance(c.baseNode(), c.contract).diamondCount }
+        }
+    }
+
+    // ---- 交易历史（2026-12-19，与 PC/网页端对齐）----
+    private val _txHistory = MutableStateFlow<List<JSONObject>>(emptyList())
+    val txHistory: StateFlow<List<JSONObject>> = _txHistory.asStateFlow()
+    private val _txLoading = MutableStateFlow(false)
+    val txLoading: StateFlow<Boolean> = _txLoading.asStateFlow()
+
+    /** 拉取交易历史。scope: "all" | "swap" | "hacd"；mine=true 只看本人（否则公共流水）。 */
+    fun loadTxHistory(scope: String = "all", mine: Boolean = true) {
+        val c = _cfg.value
+        val kind = when (scope) {
+            "swap" -> "swap,swap-buy,swap-sell,lp-add,lp-remove,lp-claim"
+            "hacd" -> "hacd-in,hacd-out,hacd-recv,hacd-send"
+            else -> null
+        }
+        val actor = if (mine) WalletSession.address else null
+        if (mine && actor == null) { _txHistory.value = emptyList(); return }
+        viewModelScope.launch {
+            _txLoading.value = true
+            runCatching {
+                _txHistory.value = NodeApi.txHistory(c.baseNode(), 200, kind, actor)
+            }.onFailure { log("交易历史加载失败：${it.message}") }
+            _txLoading.value = false
+        }
+    }
+
     // ---- 只读查询（D16/D50）----
     private val _query = MutableStateFlow<Map<String, String>>(emptyMap())
     val queryResult: StateFlow<Map<String, String>> = _query.asStateFlow()
