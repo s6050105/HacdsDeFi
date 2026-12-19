@@ -532,37 +532,49 @@ function renderProtocol(p) {
   const circDs   = totalDs - poolDs - lpPendDs - burnedDs;
   const fmtDsRaw = (b) => b < 0n ? '—' : b.toLocaleString('en-US');
 
-  const circRow = `
-    <div class="proto-row proto-row-hl">
-      <span class="k">${esc(t('p.circulatingDs'))}
-        <span class="k-sub">${esc(t('p.circulatingDsNote'))}</span>
-      </span>
-      <span class="v mono hl-green">${fmtDsRaw(circDs)} hacds</span>
-    </div>
-    <div class="proto-row proto-row-hl">
-      <span class="k">${esc(t('p.mintedDs'))}</span>
-      <span class="v mono">${fmtDsRaw(totalDs)} hacds</span>
-    </div>
-    <div class="proto-row proto-row-hl">
-      <span class="k">${esc(t('p.burnedDs'))}</span>
-      <span class="v mono hl-burn">${fmtDsRaw(burnedDs)} hacds</span>
+  /* 2026-12-20 重排：协议页的指标从「细行」改成「卡片格」——
+     标签在上、大号数值在下，单位略小；首组三个流通指标用 24px 主指标。
+     数值字符串里末尾的 HAC / hacds 单位拆出来渲染成小号 .pc-u。 */
+  const cell = (k, v, o) => {
+    o = o || {};
+    let num = String(v == null ? '—' : v), unit = '';
+    const m = num.match(/^(.*?)\s+(HAC\/hacds|HAC|hacds)$/);
+    if (m) { num = m[1]; unit = m[2]; }
+    const cls = 'pc-v' + (o.cls ? ' ' + o.cls : '');
+    return `<div class="proto-cell">
+      <div class="pc-k">${esc(k)}</div>
+      <div class="${cls}">${esc(num)}${unit ? ` <span class="pc-u">${esc(unit)}</span>` : ''}</div>
+      ${o.sub ? `<div class="pc-sub">${esc(o.sub)}</div>` : ''}
     </div>`;
+  };
+  const mk = (arr) => arr.map(a => cell(a[0], a[1], a[2] || {})).join('');
+
+  const circRow = [
+    [t('p.circulatingDs'), fmtDsRaw(circDs) + ' hacds',
+      { cls: 'hl-green', sub: t('p.circulatingDsNote') }],
+    [t('p.mintedDs'), fmtDsRaw(totalDs) + ' hacds', {}],
+    [t('p.burnedDs'), fmtDsRaw(burnedDs) + ' hacds', { cls: 'hl-burn' }],
+  ].map(a => cell(a[0], a[1], a[2])).join('');
 
   /* 2026-12-17：协议卡升级为独立「协议」页，按 4 组分容器渲染。
      若当前不在协议页（容器不存在），仍缓存 S.proto（上面已存），不报错。 */
   const rowHtml = (k, v) =>
     `<div class="proto-row"><span class="k">${k}</span><span class="v">${v}</span></div>`;
-  const mk = (arr) => arr.map(([k, v]) => rowHtml(k, v)).join('');
 
   const gFlow = $('#pgFlow');
   const gAmm = $('#pgAmm');
   const gFee = $('#pgFee');
   const gLoan = $('#pgLoan');
+  const mkRows = (arr) => arr.map(([k, v]) => rowHtml(k, v)).join('');
   if (!gFlow && !gAmm && !gFee && !gLoan) {
-    // 旧容器（若存在）—— 保底兼容
+    // 旧容器（若存在）—— 保底兼容（沿用旧 .proto-row 细行样式）
     const old = $('#protoGrid');
     if (old) {
-      old.innerHTML = circRow + mk([
+      old.innerHTML = mkRows([
+        [t('p.circulatingDs'), fmtDsRaw(circDs) + ' hacds'],
+        [t('p.mintedDs'), fmtDsRaw(totalDs) + ' hacds'],
+        [t('p.burnedDs'), fmtDsRaw(burnedDs) + ' hacds'],
+      ]) + mkRows([
         [t('p.poolHac'), hacOf(p.poolHac)], [t('p.poolDs'), rawHacds(p.poolDs, true)],
         [t('p.price'), poolPriceText(p)],
         [t('p.lpTotal'), share(p.lpTotal)], [t('p.myLp'), share(p.myLp)],
@@ -1456,14 +1468,16 @@ function renderProtoPage(host) {
   const wrap = document.createElement('div');
   wrap.className = 'proto-groups';
   const defs = [
-    { id: 'pgFlow',    title: t('proto.gFlow'),    tag: t('proto.gFlowTag') },
+    { id: 'pgFlow',    title: t('proto.gFlow'),    tag: t('proto.gFlowTag'),    hero: true },
     { id: 'pgAmm',     title: t('proto.gAmm'),     tag: t('proto.gAmmTag') },
     { id: 'pgFee',     title: t('proto.gFee'),     tag: t('proto.gFeeTag') },
     { id: 'pgLoan',    title: t('proto.gLoan'),    tag: t('proto.gLoanTag') },
   ];
   defs.forEach(d => {
     const c = document.createElement('div');
-    c.className = 'proto-group';
+    // proto-g-flow / -amm / -fee / -loan：宽屏双列排版按组名定位
+    c.className = 'proto-group proto-g-' + d.id.replace(/^pg/, '').toLowerCase()
+      + (d.hero ? ' proto-hero' : '');
     c.innerHTML = `<div class="pg-title">${esc(d.title)} <span class="pg-tag">${esc(d.tag)}</span></div>
       <div class="proto-grid" id="${d.id}"><span class="muted">${t('ov.loading')}</span></div>`;
     wrap.appendChild(c);
