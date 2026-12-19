@@ -34,24 +34,24 @@
     'hac-in':      { key: 'tx.hacIn',      icon: '↓', cls: 'in'   },
     'hac-out':     { key: 'tx.hacOut',     icon: '↑', cls: 'out'  },
     'hac-recv':    { key: 'tx.hacRecv',    icon: '↓', cls: 'in'   },
-    'hac-send':    { key: 'tx.hacSend',    icon: '→', cls: 'out'  },
-    'ds-in':       { key: 'tx.dsIn',       icon: '←', cls: 'in'   },
-    'ds-out':      { key: 'tx.dsOut',      icon: '→', cls: 'out'  },
-    'share-in':    { key: 'tx.shareIn',    icon: '←', cls: 'in'   },
-    'share-out':   { key: 'tx.shareOut',   icon: '→', cls: 'out'  },
+    'hac-send':    { key: 'tx.hacSend',    icon: '↑', cls: 'out'  },
+    'ds-in':       { key: 'tx.dsIn',       icon: '↓', cls: 'in'   },
+    'ds-out':      { key: 'tx.dsOut',      icon: '↑', cls: 'out'  },
+    'share-in':    { key: 'tx.shareIn',    icon: '↓', cls: 'in'   },
+    'share-out':   { key: 'tx.shareOut',   icon: '↑', cls: 'out'  },
     'swap':        { key: 'tx.swap',       icon: '⇄', cls: 'swap' },
     'swap-buy':    { key: 'tx.swapBuy',    icon: '⇄', cls: 'swap' },
     'swap-sell':   { key: 'tx.swapSell',   icon: '⇄', cls: 'swap' },
-    'lp-add':      { key: 'tx.lpAdd',      icon: '＋', cls: 'out' },
-    'lp-remove':   { key: 'tx.lpRemove',   icon: '－', cls: 'in'  },
-    'lp-claim':    { key: 'tx.lpClaim',    icon: '★', cls: 'in'  },
-    'hacd-in':     { key: 'tx.hacdIn',     icon: '◆', cls: 'out' },
-    'hacd-out':    { key: 'tx.hacdOut',    icon: '◆', cls: 'in'  },
-    'hacd-recv':   { key: 'tx.hacdRecv',   icon: '◆', cls: 'in'  },
-    'hacd-send':   { key: 'tx.hacdSend',   icon: '◆', cls: 'out' },
-    'loan':        { key: 'tx.loan',       icon: '¥', cls: 'in'  },
-    'repay':       { key: 'tx.repay',      icon: '¥', cls: 'out' },
-    'claim':       { key: 'tx.claim',      icon: '💰', cls: 'in' },
+    'lp-add':      { key: 'tx.lpAdd',      icon: '↑', cls: 'out' },
+    'lp-remove':   { key: 'tx.lpRemove',   icon: '↓', cls: 'in'  },
+    'lp-claim':    { key: 'tx.lpClaim',    icon: '↓', cls: 'in'  },
+    'hacd-in':     { key: 'tx.hacdIn',     icon: '↑', cls: 'out' },
+    'hacd-out':    { key: 'tx.hacdOut',    icon: '↓', cls: 'in'  },
+    'hacd-recv':   { key: 'tx.hacdRecv',   icon: '↓', cls: 'in'  },
+    'hacd-send':   { key: 'tx.hacdSend',   icon: '↑', cls: 'out' },
+    'loan':        { key: 'tx.loan',       icon: '↓', cls: 'in'  },
+    'repay':       { key: 'tx.repay',      icon: '↑', cls: 'out' },
+    'claim':       { key: 'tx.claim',      icon: '↓', cls: 'in' },
     'other':       { key: 'tx.other',      icon: '·', cls: ''    },
   };
 
@@ -85,6 +85,21 @@
     if (unit === 'HACD') return raw + ' HACD';
     if (unit === '块') return raw + ' ' + unit;
     return raw + (unit ? ' ' + unit : '');
+  }
+
+  /**
+   * 金额量级分级（2026-12-20）：大额加粗放大。
+   * 0=普通 / 1=中等 / 2=大额。
+   *   HAC   —— ≥100 大额、≥1 中等
+   *   hacds —— ≥1 亿大额、≥1000 万中等（decimal=0）
+   */
+  function amtLevel(amount, unit, isZhu) {
+    const n = Number(amount);
+    if (!isFinite(n) || n <= 0) return 0;
+    const v = (unit === 'HAC' && isZhu) ? n / 1e8 : n;
+    if (unit === 'HAC') return v >= 100 ? 2 : v >= 1 ? 1 : 0;
+    if (unit === 'hacds') return v >= 1e8 ? 2 : v >= 1e7 ? 1 : 0;
+    return v >= 1e6 ? 1 : 0;
   }
 
   function fmtTime(ts) {
@@ -297,14 +312,16 @@
         const peerHtml = peer
           ? `<span class="tx-peer" title="${esc(peer)}">${esc(peerShown)}</span>`
           : `<span class="tx-peer muted">${esc(names || '—')}</span>`;
+        const lvl = amtLevel(r.amount, r.unit, r.isZhu);
+        const amtCls = 'tx-amt mono amt-' + (m.cls || 'swap') + (lvl ? ' lv' + lvl : '');
         return `<div class="tx-row" data-hash="${esc(r.hash)}">
           <span class="tx-icon ${m.cls}">${m.icon}</span>
           <span class="tx-col-peer">
             ${peerHtml}
             ${names && peerShown ? `<span class="tx-sub">${esc(names)}</span>` : ''}
           </span>
-          <span class="tx-col-type"><span class="tx-badge ${m.cls}">${m.icon} ${esc(t(m.key))}</span></span>
-          <span class="tx-col-amt">${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : '<span class="muted">—</span>'}</span>
+          <span class="tx-col-type"><span class="tx-badge ${m.cls}">${esc(t(m.key))}</span></span>
+          <span class="tx-col-amt">${amt ? `<span class="${amtCls}">${esc(amt)}</span>` : '<span class="muted">—</span>'}</span>
           <span class="tx-col-time"><span class="tx-time">${esc(fmtTime(r.ts))}</span></span>
           <span class="tx-go" aria-hidden="true">↗</span>
         </div>`;
