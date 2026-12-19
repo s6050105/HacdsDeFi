@@ -1021,14 +1021,117 @@ main{flex:1; overflow:auto; padding:14px 16px; min-height:0}
 .wtable td.addr-col{font-family:var(--mono); font-size:11.5px; max-width:260px;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 
-/* 协议页：按组分区 */
-.proto-groups{display:flex; flex-direction:column; gap:14px}
+/* 协议页：按组分区（2026-12-20 重排）
+   --------------------------------------------------------------------------
+   原版每组是一排排 11.5px 的细行，右半边和下方大片留空，读起来费劲。
+   改为「卡片式指标格」：标签在上、大号数字在下、补充说明第三行，
+   字号整体放大（指标名 13px / 数值 16px，首组 24px），并把页面铺满。
+   -------------------------------------------------------------------------- */
+.proto-groups{display:flex; flex-direction:column; gap:16px}
 .proto-group{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
-  padding:12px 14px; max-width:none}
-.proto-group .pg-title{color:var(--text); font-weight:650; font-size:13px; margin-bottom:10px;
-  display:flex; align-items:center; gap:8px}
-.proto-group .pg-title .pg-tag{color:var(--text-faint); font-weight:400; font-size:11px}
-.proto-group .proto-grid{grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:8px}
+  padding:18px 20px 20px; max-width:none}
+.proto-group .pg-title{color:var(--text); font-weight:650; font-size:15px; margin-bottom:14px;
+  display:flex; align-items:center; gap:10px}
+.proto-group .pg-title .pg-tag{
+  color:var(--text-faint); font-weight:400; font-size:11.5px;
+  border:1px solid var(--line); border-radius:999px; padding:1px 9px; line-height:1.6;
+}
+.proto-group .proto-grid{
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px;
+}
+/* 借贷总览只有 3 项 → 三等分；AMM 7 项 → 4+3 排两行 */
+.proto-group .proto-grid#pgLoan{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:1200px){
+  .proto-group .proto-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .proto-group .proto-grid#pgLoan{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:820px){
+  .proto-group .proto-grid,
+  .proto-group .proto-grid#pgLoan,
+  .proto-hero .proto-grid{grid-template-columns:1fr}
+}
+.proto-cell{
+  background:var(--bg-elev); border:1px solid var(--border); border-radius:10px;
+  padding:12px 14px; min-width:0;
+  display:flex; flex-direction:column; gap:5px;
+}
+.proto-cell .pc-k{color:var(--text-dim); font-size:13px; line-height:1.4}
+.proto-cell .pc-v{
+  font-family:var(--mono); font-size:16px; font-weight:600; color:var(--text);
+  line-height:1.35; word-break:break-word; font-variant-numeric:tabular-nums;
+}
+.proto-cell .pc-u{
+  font-family:var(--font); font-size:12px; font-weight:400;
+  color:var(--text-faint); margin-left:4px; white-space:nowrap;
+}
+.proto-cell .pc-sub{color:var(--text-faint); font-size:11.5px; line-height:1.45}
+.proto-cell .pc-v.hl-green{color:var(--green); font-weight:700}
+.proto-cell .pc-v.hl-burn{color:var(--red); font-weight:600}
+
+/* 第一组「流通与通缩」：首屏最关心的三个数，做成大号主指标 */
+.proto-hero .proto-grid{grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px}
+/* 大数字 + 单位：整串过长时只在数字与单位之间换行，不把 "hacds" 拆成 "ha / cds" */
+.proto-hero .pc-v{word-break:normal; overflow-wrap:break-word}
+.proto-hero .pc-u{white-space:nowrap}
+.proto-hero .proto-cell{padding:16px 18px; background:var(--panel2)}
+.proto-hero .proto-cell:first-child{border-color:rgba(61,214,140,.32)}
+.proto-hero .pc-k{font-size:13.5px; color:var(--text-dim)}
+.proto-hero .pc-v{font-size:24px; font-weight:700; line-height:1.25}
+.proto-hero .pc-u{font-size:13px}
+.proto-hero .pc-sub{font-size:12px}
+/* 1366~1500 窄屏：三列主指标数字放不下 24px，降一档让「数字+单位」保持一行 */
+@media (max-width:1500px){
+  .proto-hero .pc-v{font-size:19px}
+  .proto-hero .pc-u{font-size:12px}
+}
+@media (max-width:1200px){
+  .proto-hero .proto-grid{grid-template-columns:1fr}
+}
+/* 社会化因子提示是 host 的直接子项：跨满整行，不占一个指标格 */
+.proto-groups .sf-warn{grid-column:1 / -1}
+
+/* 宽屏（≥1800px）：单列会把每组拉成一整条、页面只剩上方三分之一。
+   改成两列：流通与通缩跨整行，AMM 在左，费用/借贷在右，指标格更接近方形；
+   同时把字号与留白再放大一档，避免 2560 屏上「字小、空多」。 */
+@media (min-width:1800px){
+  .proto-groups{display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start}
+  .proto-g-flow{grid-column:1 / -1}
+  .proto-g-amm{grid-column:1}
+  .proto-g-fee{grid-column:2}
+  .proto-g-loan{grid-column:2}
+  .proto-group{padding:20px 24px 24px}
+  .proto-group .pg-title{font-size:16px; margin-bottom:16px}
+  .proto-group .proto-grid{gap:12px}
+  /* 两列后每组变窄：AMM(7) / 费用(4) 各排 2 列；借贷 3 项正好三等分，不留孤格 */
+  .proto-g-amm .proto-grid,
+  .proto-g-fee .proto-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .proto-g-loan .proto-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .proto-cell{padding:16px 18px; gap:7px}
+  .proto-cell .pc-k{font-size:14px}
+  .proto-cell .pc-v{font-size:19px}
+  .proto-cell .pc-u{font-size:13px}
+  .proto-hero .proto-cell{padding:22px 24px}
+  .proto-hero .pc-k{font-size:14.5px}
+  .proto-hero .pc-v{font-size:30px}
+  .proto-hero .pc-u{font-size:15px}
+}
+/* 超宽屏（≥2200px）：再放大一档，指标格更饱满，减少整页留白 */
+@media (min-width:2200px){
+  .proto-groups{gap:20px}
+  .proto-group{padding:22px 26px 26px}
+  .proto-group .pg-title{font-size:17px; margin-bottom:18px}
+  .proto-cell{padding:20px 22px; gap:9px; border-radius:12px}
+  .proto-cell .pc-k{font-size:15px}
+  .proto-cell .pc-v{font-size:22px}
+  .proto-cell .pc-u{font-size:14px}
+  .proto-hero .proto-cell{padding:26px 28px}
+  .proto-hero .pc-k{font-size:15.5px}
+  .proto-hero .pc-v{font-size:34px}
+  .proto-hero .pc-u{font-size:16px}
+  .proto-hero .pc-sub{font-size:13px}
+}
+
+/* 兼容：其他页仍用 .proto-row（资产页 HACD 摘要 / 借贷页 / 资金页等） */
 .proto-row .k{min-width:0; overflow-wrap:break-word}
 .proto-row .k, .proto-row .v{line-height:1.45}
 .proto-row .v{text-align:right; word-break:break-word}
