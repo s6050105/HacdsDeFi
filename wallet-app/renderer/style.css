@@ -213,12 +213,12 @@ button:disabled{opacity:.5; cursor:not-allowed}
 .tx-row:hover{background:var(--card-hover)}
 .tx-row + .tx-row{border-top:1px solid var(--border)}
 
-.tx-icon{flex:0 0 26px; height:26px; display:flex; align-items:center;
-  justify-content:center; border-radius:50%; font-size:13px; font-weight:700;
-  background:var(--bg-elev); color:var(--text-dim)}
-.tx-icon.in{color:var(--green); background:rgba(61,214,140,.1)}
-.tx-icon.out{color:var(--amber); background:rgba(245,165,36,.1)}
-.tx-icon.swap{color:var(--blue); background:var(--blue-glow)}
+.tx-icon{flex:0 0 30px; height:30px; display:flex; align-items:center;
+  justify-content:center; border-radius:50%; font-size:15px; font-weight:800;
+  background:var(--bg-elev); color:var(--text-dim); border:1px solid var(--border)}
+.tx-icon.in{color:var(--green); background:rgba(61,214,140,.14); border-color:rgba(61,214,140,.42)}
+.tx-icon.out{color:var(--red); background:rgba(240,68,56,.14); border-color:rgba(240,68,56,.42)}
+.tx-icon.swap{color:var(--blue); background:var(--blue-glow); border-color:var(--border-lit)}
 
 .tx-main{flex:1; min-width:0; display:flex; flex-direction:column; gap:2px}
 .tx-title{font-size:var(--fs-sm); font-weight:600; color:var(--text)}
@@ -575,6 +575,17 @@ main{padding:10px 12px}
 }
 .swap-arrow svg{width:18px;height:18px;flex:none;display:block}
 .swap-arrow:hover{color:var(--blue);border-color:var(--blue);transform:rotate(180deg)}
+/* 兑换页：输入区上方「余额 + 最大」（2026-12-20） */
+.swap-label-row{display:flex; align-items:center; justify-content:space-between; gap:8px}
+.swap-bal{display:inline-flex; align-items:center; gap:8px; font-size:12px; color:var(--text-dim)}
+.swap-max{
+  padding:2px 9px; font-size:11.5px; line-height:1.6; border-radius:999px;
+  background:var(--bg-elev); border:1px solid var(--border-lit); color:var(--blue);
+  cursor:pointer; font-weight:600;
+}
+.swap-max:hover{border-color:var(--blue); background:var(--blue-glow)}
+.swap-max:disabled{opacity:.45; cursor:not-allowed}
+
 .swap-meta{
   display:flex;justify-content:space-between;align-items:center;
   font-size:13px;color:var(--text-dim);padding:var(--sp-2) 0;
@@ -1298,7 +1309,7 @@ main{flex:1; overflow:auto; padding:14px 16px; min-height:0}
   border-bottom:1px solid var(--border);
   text-transform:uppercase; letter-spacing:.03em;
 }
-.tx-head .tx-icon { flex:0 0 26px; background:transparent }
+.tx-head .tx-icon { flex:0 0 30px; background:transparent; border:none }
 .tx-head .tx-go { width:16px }
 
 .tx-row {
@@ -1319,9 +1330,16 @@ main{flex:1; overflow:auto; padding:14px 16px; min-height:0}
 .tx-col-type { flex:0 0 118px }
 .tx-col-amt { flex:0 0 210px; text-align:right; min-width:0 }
 .tx-col-amt .tx-amt {
-  font-size:12px; color:var(--text);
+  font-size:12px; color:var(--text); font-weight:600;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block;
 }
+/* 方向色（2026-12-20）：转入绿 / 转出暖橙 / 兑换蓝 */
+.tx-col-amt .tx-amt.amt-in { color:var(--green) }
+.tx-col-amt .tx-amt.amt-out { color:var(--red) }
+.tx-col-amt .tx-amt.amt-swap { color:var(--blue) }
+/* 大额：加粗放大，扫一眼就能看到 */
+.tx-col-amt .tx-amt.lv1 { font-weight:700 }
+.tx-col-amt .tx-amt.lv2 { font-weight:800; font-size:13.5px; letter-spacing:.01em }
 .tx-col-fee { flex:0 0 98px; text-align:right }
 .tx-col-fee .tx-fee { font-size:11px; color:var(--text-faint) }
 .tx-col-time { flex:0 0 86px; text-align:right }
@@ -1329,12 +1347,22 @@ main{flex:1; overflow:auto; padding:14px 16px; min-height:0}
 
 .tx-badge {
   display:inline-flex; align-items:center; gap:4px;
-  padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600;
+  padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:650;
   border:1px solid var(--line); background:var(--panel); white-space:nowrap;
 }
-.tx-badge.in { color:var(--green); border-color:rgba(61,214,140,.35); background:rgba(61,214,140,.08) }
-.tx-badge.out { color:var(--amber); border-color:rgba(245,165,36,.35); background:rgba(245,165,36,.08) }
-.tx-badge.swap { color:var(--blue); border-color:var(--border-lit); background:var(--blue-glow) }
+.tx-badge.in { color:var(--green); border-color:rgba(61,214,140,.48); background:rgba(61,214,140,.12) }
+.tx-badge.out { color:var(--red); border-color:rgba(240,68,56,.48); background:rgba(240,68,56,.12) }
+.tx-badge.swap { color:var(--blue); border-color:var(--blue-dim); background:var(--blue-glow) }
+
+/* 行左侧方向条：转入绿 / 转出橙 / 兑换蓝（2026-12-20） */
+.tx-row { position:relative }
+.tx-row::before {
+  content:''; position:absolute; left:0; top:6px; bottom:6px; width:3px;
+  border-radius:2px; background:transparent;
+}
+.tx-row:has(.amt-in)::before { background:var(--green) }
+.tx-row:has(.amt-out)::before { background:var(--red) }
+.tx-row:has(.amt-swap)::before { background:var(--blue) }
 
 .tx-go {
   flex:0 0 16px; text-align:center;
