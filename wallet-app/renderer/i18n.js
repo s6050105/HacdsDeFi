@@ -50,7 +50,7 @@
       'tx.dHeight': '区块高度', 'tx.dTime': '时间', 'tx.dHash': '交易哈希',
       'tx.dActor': '发起人', 'tx.dirIn': '转入', 'tx.dirOut': '转出',
       'tx.dFn': '函数', 'tx.dParams': '参数',
-      'tx.hPeer': '对手方 / 钻石', 'tx.hType': '类型', 'tx.hAmt': '金额', 'tx.hFee': '手续费', 'tx.hTime': '时间',
+      'tx.hPeer': '交易主体 / 钻石', 'tx.hType': '类型', 'tx.hAmt': '金额', 'tx.hFee': '手续费', 'tx.hTime': '时间',
       'addr.copy': '复制地址', 'addr.copyContract': '复制合约地址',
 
       // ---- 赎回成本（2026-12-10）----
@@ -791,7 +791,7 @@
       'tx.dHeight': 'Block height', 'tx.dTime': 'Time', 'tx.dHash': 'Tx hash',
       'tx.dActor': 'Sender', 'tx.dirIn': 'Incoming', 'tx.dirOut': 'Outgoing',
       'tx.dFn': 'Function', 'tx.dParams': 'Params',
-      'tx.hPeer': 'Counterparty / Diamond', 'tx.hType': 'Type', 'tx.hAmt': 'Amount', 'tx.hFee': 'Fee', 'tx.hTime': 'Time',
+      'tx.hPeer': 'Address / Diamond', 'tx.hType': 'Type', 'tx.hAmt': 'Amount', 'tx.hFee': 'Fee', 'tx.hTime': 'Time',
       'addr.copy': 'Copy address', 'addr.copyContract': 'Copy contract address',
 
       // ---- Redeem cost (2026-12-10) ----
@@ -1511,7 +1511,7 @@
       'tx.dHeight': 'Blok yuksekligi', 'tx.dTime': 'Zaman', 'tx.dHash': 'Islem hash',
       'tx.dActor': 'Gonderen', 'tx.dirIn': 'Gelen', 'tx.dirOut': 'Giden',
       'tx.dFn': 'Fonksiyon', 'tx.dParams': 'Parametreler',
-      'tx.hPeer': 'Karsi taraf / Elmas', 'tx.hType': 'Tur', 'tx.hAmt': 'Miktar', 'tx.hFee': 'Ucret', 'tx.hTime': 'Zaman',
+      'tx.hPeer': 'Adres / Elmas', 'tx.hType': 'Tur', 'tx.hAmt': 'Miktar', 'tx.hFee': 'Ucret', 'tx.hTime': 'Zaman',
       'addr.copy': 'Adresi kopyala', 'addr.copyContract': 'Kontrat adresini kopyala',
 
       // ---- Geri alma maliyeti (2026-12-10) ----
