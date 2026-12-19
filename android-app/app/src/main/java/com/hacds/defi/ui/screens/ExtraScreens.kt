@@ -222,7 +222,6 @@ fun SettingsScreen(vm: AppViewModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val cfg by vm.cfg.collectAsState()
     var node by remember { mutableStateOf(cfg.node) }
-    var oracle by remember { mutableStateOf(cfg.oracle) }
     var contract by remember { mutableStateOf(cfg.contract) }
     var indexer by remember { mutableStateOf(cfg.indexer) }
     var lang by remember { mutableStateOf(cfg.lang) }
@@ -259,7 +258,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     listOf("zh-CN" to "中文", "en" to "English", "tr" to "Türkçe").forEach { (k, label) ->
                         OutlinedButton(onClick = {
                             lang = k
-                            vm.saveConfig(AppConfig(node, oracle, contract, indexer, k))
+                            vm.saveConfig(AppConfig(node, cfg.oracle, contract, indexer, k))
                             // 自实现语言切换：写偏好 + 改进程 Resources + 重建 Activity
                             com.hacds.defi.ui.LocaleHelper.switchAndRecreate(ctx, k)
                         }, modifier = Modifier.weight(1f)) {
@@ -273,11 +272,10 @@ fun SettingsScreen(vm: AppViewModel) {
         item {
             Section(tr("net.save").let { tr("x_netCfg") }) {
                 OutlinedTextField(node, { node = it }, label = { Text(tr("net_node")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(oracle, { oracle = it }, label = { Text(tr("net_oracle")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(contract, { contract = it }, label = { Text(tr("net_contract")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(indexer, { indexer = it }, label = { Text(tr("net_indexer")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Button(onClick = {
-                    vm.saveConfig(AppConfig(node, oracle, contract, indexer, lang))
+                    vm.saveConfig(AppConfig(node, cfg.oracle, contract, indexer, lang))
                     msg = tr("x_cfgSaved")
                 }, modifier = Modifier.fillMaxWidth()) { Text(tr("net_save")) }
                 msg?.let { Notice(it) }
