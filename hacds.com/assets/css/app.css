@@ -470,9 +470,12 @@ html[lang="zh-CN"] .modal-box .det-row .k::after { content: '：'; }
   border-radius: 50%; font-size: 15px; font-weight: 800;
   background: var(--bg-elev); color: var(--text-dim); border: 1px solid var(--border);
 }
+/* 方向色（2026-12-20 调整）：不再用红色；兑换拆成买入(蓝)/卖出(紫) */
 .tx-icon.in   { color: var(--green); background: rgba(61, 214, 140, .14); border-color: rgba(61, 214, 140, .42); }
-.tx-icon.out  { color: var(--red);   background: rgba(240, 68, 56, .14);  border-color: rgba(240, 68, 56, .42); }
+.tx-icon.out  { color: var(--amber); background: rgba(245, 165, 36, .14); border-color: rgba(245, 165, 36, .42); }
 .tx-icon.swap { color: var(--blue);  background: var(--blue-glow); border-color: var(--border-lit); }
+.tx-icon.buy  { color: var(--blue);  background: var(--blue-glow); border-color: var(--blue-dim); }
+.tx-icon.sell { color: #A78BFA;      background: rgba(167, 139, 250, .14); border-color: rgba(167, 139, 250, .45); }
 
 .tx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .tx-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
@@ -895,8 +898,10 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
 }
 /* 方向色（2026-12-20）：转入绿 / 转出暖橙 / 兑换蓝 */
 .tx-col-amt .tx-amt.amt-in { color: var(--green); }
-.tx-col-amt .tx-amt.amt-out { color: var(--red); }
+.tx-col-amt .tx-amt.amt-out { color: var(--amber); }
 .tx-col-amt .tx-amt.amt-swap { color: var(--blue); }
+.tx-col-amt .tx-amt.amt-buy { color: var(--blue); }
+.tx-col-amt .tx-amt.amt-sell { color: #A78BFA; }
 /* 大额：加粗放大 */
 .tx-col-amt .tx-amt.lv1 { font-weight: 700; }
 .tx-col-amt .tx-amt.lv2 { font-weight: 800; font-size: 13.5px; }
@@ -910,8 +915,10 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
   border: 1px solid var(--border); background: var(--bg-elev); white-space: nowrap;
 }
 .tx-badge.in { color: var(--green); border-color: rgba(61,214,140,.48); background: rgba(61,214,140,.12); }
-.tx-badge.out { color: var(--red); border-color: rgba(240,68,56,.48); background: rgba(240,68,56,.12); }
+.tx-badge.out { color: var(--amber); border-color: rgba(245,165,36,.48); background: rgba(245,165,36,.12); }
 .tx-badge.swap { color: var(--blue); border-color: var(--blue-dim); background: var(--blue-glow); }
+.tx-badge.buy { color: var(--blue); border-color: var(--blue-dim); background: var(--blue-glow); }
+.tx-badge.sell { color: #A78BFA; border-color: rgba(167,139,250,.45); background: rgba(167,139,250,.12); }
 
 /* 行左侧方向条（2026-12-20）：转入绿 / 转出橙 / 兑换蓝 */
 .tx-row { position: relative; }
@@ -920,8 +927,10 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
   border-radius: 2px; background: transparent;
 }
 .tx-row:has(.amt-in)::before { background: var(--green); }
-.tx-row:has(.amt-out)::before { background: var(--red); }
+.tx-row:has(.amt-out)::before { background: var(--amber); }
 .tx-row:has(.amt-swap)::before { background: var(--blue); }
+.tx-row:has(.amt-buy)::before { background: var(--blue); }
+.tx-row:has(.amt-sell)::before { background: #A78BFA; }
 
 .tx-go { flex: 0 0 16px; text-align: center; color: var(--text-dim); font-size: 12px; opacity: .6; }
 .tx-row:hover .tx-go { color: var(--blue); opacity: 1; }
@@ -959,6 +968,8 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
 .txd-ico.in { color: var(--green); background: rgba(61,214,140,.12); border: 1px solid rgba(61,214,140,.28); }
 .txd-ico.out { color: var(--amber); background: rgba(245,165,36,.12); border: 1px solid rgba(245,165,36,.28); }
 .txd-ico.swap { color: var(--blue); background: var(--blue-glow); border: 1px solid var(--border-lit); }
+.txd-ico.buy  { color: var(--blue); background: var(--blue-glow); border: 1px solid var(--blue-dim); }
+.txd-ico.sell { color: #A78BFA; background: rgba(167,139,250,.14); border: 1px solid rgba(167,139,250,.45); }
 .txd-head-main { flex: 1; min-width: 0; }
 .txd-title { font-size: 14px; font-weight: 650; color: var(--text); }
 .txd-amt-big { font-size: 17px; font-weight: 700; color: var(--text); margin-top: 2px; word-break: break-word; }
@@ -980,6 +991,8 @@ body[data-tab]:not([data-tab="home"]) .proto-strip { display: none; }
 .txd-badge.in { color: var(--green); border-color: rgba(61,214,140,.35); }
 .txd-badge.out { color: var(--amber); border-color: rgba(245,165,36,.35); }
 .txd-badge.swap { color: var(--blue); border-color: var(--border-lit); }
+.txd-badge.buy  { color: var(--blue); border-color: var(--blue-dim); }
+.txd-badge.sell { color: #A78BFA; border-color: rgba(167,139,250,.45); }
 .txd-foot { display: flex; justify-content: flex-end; }
 
 @media (max-width: 900px) {
