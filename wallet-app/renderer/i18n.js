@@ -503,6 +503,7 @@
       'swap.poolHac': '池 HAC',
       'swap.poolDs': '池 hacds',
       'swap.needAmt': '请输入数量',
+      'swap.balance': '可用余额', 'swap.max': '最大', 'swap.balanceShort': '余额',
       // ---- 流动性页 ----
       'lp.addTitle': '加流动性',
       'lp.hacAmount': 'HAC 数量',
@@ -1229,6 +1230,7 @@
       'swap.poolHac': 'Pool HAC',
       'swap.poolDs': 'Pool hacds',
       'swap.needAmt': 'Please enter an amount',
+      'swap.balance': 'Available', 'swap.max': 'Max', 'swap.balanceShort': 'Balance',
       'lp.addTitle': 'Add liquidity',
       'lp.hacAmount': 'HAC amount',
       'lp.dsAmount': 'hacds amount',
@@ -1948,6 +1950,7 @@
       'swap.poolHac': 'Havuz HAC',
       'swap.poolDs': 'Havuz hacds',
       'swap.needAmt': 'Lutfen bir miktar girin',
+      'swap.balance': 'Kullanilabilir', 'swap.max': 'Maks', 'swap.balanceShort': 'Bakiye',
       'lp.addTitle': 'Likidite ekle',
       'lp.hacAmount': 'HAC miktari',
       'lp.dsAmount': 'hacds miktari',
