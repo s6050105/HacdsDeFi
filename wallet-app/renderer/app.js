@@ -1410,15 +1410,14 @@ async function loadAddrTable(withBalance) {
   if (!files.length) { host.innerHTML = `<div class="muted">${t('assets.noAddrs')}</div>`; return; }
   S.addrList = files;
 
-  // 无 addr 的 keystore：尝试从 JSON 读 label（walletList 已给 address，label 需另取）
-  // walletList 返回 {file,path,address}，label 用文件里的 label（未提供则空）。
-  // 为省 IPC 调用，表格里用文件名 + 地址即可；label 可选读。
+  // walletList 现在带 label（2026-12-20），地址表也显示自定义名称
   const rows = files.map(f => {
     const cur = (f.address === S.addr);
     const bal = S.addrBal[f.address];
     return `<tr class="${cur ? 'addr-row-hl' : ''}">
       <td class="addr-col" title="${esc(f.path)}">${esc(f.address || '?')}${copyBtn(f.address)}
         ${cur ? ` <span class="admin-badge">${esc(t('w.current'))}</span>` : ''}</td>
+      <td>${f.label ? esc(f.label) : '<span class="muted">—</span>'}</td>
       <td class="mono">${bal && bal.hac != null ? esc(fmt(hacToNum(bal.hac), 4)) : '<span class="muted">—</span>'}</td>
       <td class="mono">${bal && bal.diamondCount != null ? esc(String(bal.diamondCount)) : '<span class="muted">—</span>'}</td>
       <td>
@@ -1428,7 +1427,7 @@ async function loadAddrTable(withBalance) {
     </tr>`;
   }).join('');
   host.innerHTML = `<table class="wtable">
-    <tr><th>${t('common.address')}</th><th>HAC</th><th>HACD</th><th>${t('w.actions')}</th></tr>
+    <tr><th>${t('common.address')}</th><th>${t('w.label')}</th><th>HAC</th><th>HACD</th><th>${t('w.actions')}</th></tr>
     ${rows}</table>`;
   host.querySelectorAll('button[data-act="open"]').forEach(b => {
     b.onclick = async () => {
@@ -5630,7 +5629,7 @@ $('#btnWalletMgr').onclick = async () => {
       '<td class="mono">' + esc(f.address || '?') + copyBtn(f.address) + (cur ? ' <span class="admin-badge">' + t('w.current') + '</span>' : '') + '</td>' +
       '<td>' + (f.label ? esc(f.label) : '<span class="muted">—</span>') + '</td>' +
       '<td><button data-path="' + esc(f.path) + '" data-act="open">' + (cur ? t('w.relock') : t('w.switch')) + '</button>' +
-          '<button data-path="' + esc(f.path) + '" data-act="rename">' + t('w.rename') + '</button>' +
+          '<button data-path="' + esc(f.path) + '" data-act="rename" data-label="' + esc(f.label || '') + '">' + t('w.rename') + '</button>' +
           '<button data-path="' + esc(f.path) + '" data-act="delete" class="danger">' + t('w.delete') + '</button></td></tr>';
   }).join('');
   const html = r.files.length
@@ -5656,11 +5655,20 @@ $('#mBody').addEventListener('click', async (ev) => {
     $('#modal').hidden = true;
     $('#btnWalletMgr').click();            // 刷新列表（显示当前地址）
   } else if (act === 'rename') {
-    const v = await modal({ title: t('w.renameTitle'), okLabel: t('btn.save'), fields: [{ name:'label', label: t('w.label') }] });
+    // 预填当前 label（2026-12-20）：原来输入框是空的，手滑点保存会把已有名称清掉
+    const v = await modal({ title: t('w.renameTitle'), okLabel: t('btn.save'),
+      fields: [{ name:'label', label: t('w.label'), default: b.dataset.label || '' }] });
     if (!v) return;
     const r = await window.api.walletRename({ filePath: p, label: v.label });
     if (!r.ok) return logErr(t('w.renameFail'), r);
-    log(t('w.renamed'), 'ok'); $('#modal').hidden = true; $('#btnWalletMgr').click();
+    log(t('w.renamed'), 'ok'); $('#modal').hidden = true;
+    // 当前钱包改名后刷新顶栏的 title（悬停显示 label · address），其它页签看不到变化
+    const curF = (S.addrList || []).find(x => x.path === p);
+    if (curF) curF.label = String(v.label || '');
+    if (S.addr === (curF && curF.address) && $('#addr')) {
+      $('#addr').title = (v.label ? v.label + ' · ' : '') + S.addr;
+    }
+    $('#btnWalletMgr').click();
   } else if (act === 'delete') {
     if (!confirm(t('w.deleteConfirm'))) return;
     const r = await window.api.walletDelete({ filePath: p });
