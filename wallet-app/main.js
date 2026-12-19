@@ -626,6 +626,22 @@ handle('cfg:load', () => loadCfg());
 // 导致顶栏显示版本与实际发布版本不一致。渲染层启动时来取，杜绝再次漂移。
 handle('app:version', () => app.getVersion());
 
+/* 剪贴板写入（2026-12-19 修「复制 hex」无效）。
+ *
+ * 原实现渲染层直接调 navigator.clipboard.writeText()。但 main.js 的权限
+ * 策略是 setPermissionCheckHandler(() => false)（审计 B-2 一律拒绝权限），
+ * 在 file:// 页面下 clipboard-write 权限会被拒 → writeText 抛异常。
+ * 「复制 hex」按钮没有 try/catch，也没走 copyToClipboard 的兜底，
+ * 于是点了完全没反应。
+ *
+ * 改由主进程 electron.clipboard 写入（不经过网页权限，稳定可用），
+ * 渲染层统一走 window.api.clipboardWrite()。 */
+handle('clipboard:write', (e, text) => {
+  const { clipboard } = require('electron');
+  clipboard.writeText(String(text == null ? '' : text));
+  return { ok: true };
+});
+
 // ⚠ cfg:save 不能让渲染层随意改 node/indexer（2026-11-12 审计 C-H4）。
 //
 //   威胁链：渲染层被控 → cfg:save({node:'http://evil'}) → 白名单被指向攻击者
