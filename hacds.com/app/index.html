@@ -195,7 +195,13 @@
 
           <div class="swap-box">
             <div class="swap-side">
-              <div class="swap-label" data-i18n="app.from"></div>
+              <div class="swap-label swap-label-row">
+                <span data-i18n="app.from"></span>
+                <span class="swap-bal">
+                  <span id="swapBalTxt">—</span>
+                  <button class="swap-max" id="swapMax" type="button" data-i18n="app.swapMax">最大</button>
+                </span>
+              </div>
               <div class="swap-row">
                 <input class="swap-input mono" id="swapIn" type="text" placeholder="0.0" inputmode="decimal">
                 <span class="swap-token" id="swapFromSym">HAC</span>
