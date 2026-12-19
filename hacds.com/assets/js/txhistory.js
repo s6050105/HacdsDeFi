@@ -123,6 +123,79 @@
     }));
   }
 
+  /* ---------- 交易详情弹窗（2026-12-19，与 PC 钱包一致） ---------- */
+
+  function openExplorer(hash) {
+    if (!hash) return;
+    /* ⚠ 路径是 /tx/{hash}，不是 /transaction/{hash}（2026-12-12 修）。 */
+    window.open(`${CFG.links.explorer}/tx/${hash}`, '_blank', 'noopener');
+  }
+
+  function copyBtnHtml(v) {
+    const s = String(v == null ? '' : v);
+    if (!s) return '';
+    return `<button class="copy-btn" data-copy="${esc(s)}" title="${esc(t('addr.copy'))}">⧉</button>`;
+  }
+  function openDetail(r) {
+    const modal = document.getElementById('txDetailModal');
+    const body = document.getElementById('txDetailBody');
+    if (!modal || !body || !r) return;
+    const m = META[r.kind] || META.other;
+    const amt = fmtAmount(r);
+    const nameOf = (v) => (v && v !== ('tx.' + v) ? t(v) : '');
+    const labelType = nameOf(m.key);
+    const rows = [];
+    const add = (k, v) => { if (v != null && v !== '') rows.push([k, v]); };
+    const copyVal = (v) => v ? `<span class="txd-code">${esc(v)}</span>${copyBtnHtml(v)}` : '';
+    add(t('tx.detailType'), `<span class="tx-badge ${m.cls}">${m.icon} ${esc(labelType)}</span>`);
+    if (r.fn) add(t('tx.detailFn'), copyVal(r.fn));
+    if (amt) add(t('tx.detailAmount'), `<span class="mono">${esc(amt)}</span>`);
+    if (r.names && r.names.length) add(t('tx.detailNames'), esc(r.names.join(', ')));
+    if (r.counterparty) add(t('tx.detailCounter'), copyVal(r.counterparty));
+    if (r.actor) add(t('tx.detailActor'), copyVal(r.actor));
+    if (r.height) add(t('tx.detailHeight'), `<span class="mono">${esc(String(r.height))}</span>`);
+    if (r.ts) { const d = new Date(Number(r.ts) * 1000); add(t('tx.detailTime'), esc(d.toLocaleString())); }
+    if (r.hash) add(t('tx.detailHash'), copyVal(r.hash));
+    const rowsHtml = rows.map(([k, v]) =>
+      `<div class="txd-row"><span class="txd-k">${esc(k)}</span><span class="txd-v">${v}</span></div>`).join('');
+    body.innerHTML = `<div class="txd">
+        <div class="txd-head">
+          <span class="txd-ico ${m.cls}">${m.icon}</span>
+          <div class="txd-head-main">
+            <div class="txd-title">${esc(labelType)}</div>
+            ${amt ? `<div class="txd-amt-big mono">${esc(amt)}</div>` : ''}
+          </div>
+        </div>
+        <div class="txd-rows">${rowsHtml}</div>
+        <div class="txd-foot">
+          <button class="btn btn-ghost btn-sm" id="txdExplorer">${esc(t('tx.detailExplorer'))} ↗</button>
+        </div>
+      </div>`;
+    const ex = body.querySelector('#txdExplorer');
+    if (ex) ex.onclick = () => openExplorer(r.hash);
+    modal.hidden = false;
+  }
+
+  /* 弹窗关闭 + 全局 [data-copy] 委托（txhistory 渲染的按钮都在这里） */
+  (function bindTxModal() {
+    const modal = document.getElementById('txDetailModal');
+    if (modal) {
+      const close = document.getElementById('txDetailClose');
+      if (close) close.onclick = () => { modal.hidden = true; };
+      modal.addEventListener('click', (e) => { if (e.target === modal) modal.hidden = true; });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !modal.hidden) modal.hidden = true;
+      });
+    }
+    document.addEventListener('click', (ev) => {
+      const b = ev.target && ev.target.closest ? ev.target.closest('#txDetailBody [data-copy], .txd [data-copy]') : null;
+      if (!b) return;
+      ev.stopPropagation();
+      const C = window.HacdsCopy;
+      if (C && C.copyAndToast) C.copyAndToast(b.dataset.copy);
+    });
+  })();
+
   /* ---------- 渲染 ---------- */
 
   /**
@@ -201,31 +274,47 @@
       const start = page * PAGE_SIZE;
       const slice = rows.slice(start, start + PAGE_SIZE);
 
-      host.innerHTML = slice.map(r => {
+      /* 2026-12-19：列表改表格（与 PC 钱包一致）——表头 + 列：
+         图标 / 对手方地址 / 类型徽标 / 金额 / 时间 / ↗ */
+      const addrShort = (a) => {
+        const v = String(a || '');
+        return v.length > 16 ? v.slice(0, 8) + '…' + v.slice(-6) : v;
+      };
+      const head = `<div class="tx-head">
+        <span class="tx-icon"></span>
+        <span class="tx-col-peer">${esc(t('tx.hPeer'))}</span>
+        <span class="tx-col-type">${esc(t('tx.hType'))}</span>
+        <span class="tx-col-amt">${esc(t('tx.hAmt'))}</span>
+        <span class="tx-col-time">${esc(t('tx.hTime'))}</span>
+        <span class="tx-go"></span>
+      </div>`;
+      host.innerHTML = head + slice.map(r => {
         const m = META[r.kind] || META.other;
         const amt = fmtAmount(r);
         const names = (r.names || []).join(',');
+        const peer = (r.counterparty || r.actor || '');
+        const peerShown = peer ? addrShort(peer) : '';
+        const peerHtml = peer
+          ? `<span class="tx-peer" title="${esc(peer)}">${esc(peerShown)}</span>`
+          : `<span class="tx-peer muted">${esc(names || '—')}</span>`;
         return `<div class="tx-row" data-hash="${esc(r.hash)}">
           <span class="tx-icon ${m.cls}">${m.icon}</span>
-          <span class="tx-main">
-            <span class="tx-title">${esc(t(m.key))}</span>
-            ${names ? `<span class="tx-sub">${esc(names)}</span>` : ''}
-            ${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : ''}
+          <span class="tx-col-peer">
+            ${peerHtml}
+            ${names && peerShown ? `<span class="tx-sub">${esc(names)}</span>` : ''}
           </span>
-          <span class="tx-side">
-            <span class="tx-time">${esc(fmtTime(r.ts))}</span>
-            <span class="tx-h">#${esc(r.height)}</span>
-          </span>
+          <span class="tx-col-type"><span class="tx-badge ${m.cls}">${m.icon} ${esc(t(m.key))}</span></span>
+          <span class="tx-col-amt">${amt ? `<span class="tx-amt mono">${esc(amt)}</span>` : '<span class="muted">—</span>'}</span>
+          <span class="tx-col-time"><span class="tx-time">${esc(fmtTime(r.ts))}</span></span>
+          <span class="tx-go" aria-hidden="true">↗</span>
         </div>`;
       }).join('');
 
-      // 点行 → 打开区块浏览器（网页版没有本地详情，交给浏览器更可靠）
-      host.querySelectorAll('[data-hash]').forEach(el => {
+      // 点行 → 打开交易详情弹窗（2026-12-19）；弹窗内可跳区块浏览器
+      host.querySelectorAll('[data-hash]').forEach((el, i) => {
         el.onclick = () => {
-          const h = el.dataset.hash;
-          /* ⚠ 路径是 /tx/{hash}，不是 /transaction/{hash}（2026-12-12 修）。
-             参考：https://explorer.hacash.org/tx/637af254... */
-          if (h) window.open(`${CFG.links.explorer}/tx/${h}`, '_blank', 'noopener');
+          const rec = slice[i];
+          if (rec) openDetail(rec); else if (el.dataset.hash) openExplorer(el.dataset.hash);
         };
       });
 
