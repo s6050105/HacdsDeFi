@@ -146,6 +146,7 @@
     // i18n.apply 只处理页面里已有的 data-i18n 元素；
     // innerHTML 动态插入的部分必须由各页面自己重绘。
     window.addEventListener('langchange', () => {
+      renderSwapBalance();
       updateSwapQuote();
       if (!S.addr) return;
       renderUserPosition();
@@ -194,13 +195,16 @@
     bindNav();
     // Swap
     $('#swapIn').addEventListener('input', updateSwapQuote);
+    renderSwapBalance();
     $('#swapFlip').addEventListener('click', () => {
       S.swapDir = S.swapDir ? 0 : 1;
       $('#swapFromSym').textContent = S.swapDir ? 'hacds' : 'HAC';
       $('#swapToSym').textContent = S.swapDir ? 'HAC' : 'hacds';
       $('#swapIn').value = '';
+      renderSwapBalance();
       updateSwapQuote();
     });
+    $('#swapMax').addEventListener('click', fillSwapMax);
     $('#btnSwap').addEventListener('click', doSwap);
 
     // Liquidity
@@ -613,6 +617,9 @@
       // 待领取 hacds（due: 账本）
       const dueEl = $('#balDsDue');
       if (dueEl) dueEl.textContent = API.fmtDs(us.due) + ' hacds';
+
+      // 兑换页「可用余额 + 最大」跟随刷新
+      renderSwapBalance();
 
       $('#balHacd').textContent = ov.hacdCount;
 
@@ -1035,6 +1042,47 @@
   }
 
   /* ---------- 兑换 ---------- */
+
+  /**
+   * 可用余额（2026-12-20）：兑换扣的是**合约内积分**。
+   *   HAC 侧 → bal:hac（S.user.hacBal，单位 zhu）
+   *   hacds 侧 → due: 账本（S.user.due，decimal=0 个数）
+   * 未连接返回 null。
+   */
+  function swapAvail() {
+    if (!S.addr || !S.user) return null;
+    if (S.swapDir === 0) {
+      return (S.user.hacBal == null || S.user.hacBal === '') ? null : Number(S.user.hacBal) / 1e8;
+    }
+    return S.user.due == null ? null : Number(S.user.due);
+  }
+
+  /** 刷新「余额 + 最大」显示（方向切换 / 数据刷新 / 语言切换后都调用） */
+  function renderSwapBalance() {
+    const el = $('#swapBalTxt');
+    const btn = $('#swapMax');
+    if (!el) return;
+    const v = swapAvail();
+    if (v == null) {
+      el.textContent = t('app.swapBalance') + ' —';
+      if (btn) btn.disabled = true;
+      return;
+    }
+    if (btn) btn.disabled = false;
+    el.textContent = t('app.swapBalance') + ' ' + (S.swapDir === 0
+      ? API.fmt(v, 4) + ' HAC'
+      : API.fmtDs(Math.floor(v)) + ' hacds');
+  }
+
+  /** 「最大」：把可用余额填进输入框（hacds 向下取整，HAC 保留到 8 位小数） */
+  function fillSwapMax() {
+    const v = swapAvail();
+    if (v == null) return;
+    $('#swapIn').value = S.swapDir === 0
+      ? (v > 0 ? v.toFixed(8).replace(/\.?0+$/, '') : '0')
+      : String(Math.floor(v));
+    updateSwapQuote();
+  }
 
   function updateSwapQuote() {
     const p = S.proto || {};
@@ -1476,11 +1524,19 @@
       //   合约按 `score × SCORE_SCALE(1e8)` 铸币：3.55 分 → 3.55 亿个 hacds。
       //   原来把分数之和直接标成 "hacds"，显示 "3 hacds"，实际铸 3e8 —— 差 1e8 倍。
       //   这里把分数与铸币量**分开显示**，避免用户拿错数量去判断。
+      //
+      // ⚠ 2026-12-20 修：接口返回的对象里**没有 score 字段**
+      //   （只有 name/number/visual_gene），原代码读 d.score 恒为 undefined → 0，
+      //   于是已选 3 颗显示「0.00 分 → 0 hacds」。
+      //   改成与卡片/PC 端同源：用 DiamondScore.analyse 本地现算。
       let scoreSum = 0, ok = true;
       for (const d of details) {
         if (!d) { ok = false; continue; }
-        const sc = d.score != null ? Number(d.score) : 0;
-        scoreSum += sc;
+        const r = (window.DiamondScore && d.visual_gene)
+          ? window.DiamondScore.analyse(d.name, d.number, d.visual_gene)
+          : null;
+        if (r && r.score != null) scoreSum += Number(r.score);
+        else ok = false;   // 基因缺失：不编一个 0 分出来
       }
       const minted = Math.floor(scoreSum * 100000000);   // SCORE_SCALE = 1e8
       const txt = scoreSum.toFixed(2) + ' 分 → ' + minted.toLocaleString('en-US') + ' hacds';
