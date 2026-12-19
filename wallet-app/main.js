@@ -554,10 +554,54 @@ function appEntryUrl() {
   return _appEntryUrl;
 }
 
+// 入口文件的本机绝对路径（用于路径归一化比对）
+const _appEntryPath = path.resolve(path.join(__dirname, 'renderer', 'index.html'));
+
+/**
+ * 判断调用方 frame 是否可信。
+ *
+ * 原实现是 `frame.url === appEntryUrl()` 的**字符串精确比对**。这在安装路径
+ * 含空格、中文或位于 UNC 网络共享（\\server\share\...，服务器部署常见）时会
+ * 失败：pathToFileURL() 生成 `file://server/share/...`，而 win.loadFile()
+ * 内部用 url.format() 生成 `file:///\\server\share\...`，两者字符串不等，
+ * 导致全部 IPC 被拒（日志刷屏「ipc rejected: untrusted frame」，
+ * 协议状态/资产总览/钱包列表全部读取失败）。
+ *
+ * 改为：把 frame.url 用 fileURLToPath 反解为本机路径，与入口路径做
+ * path.resolve + 大小写归一后比对。这样兼容所有 URL 编码形式，同时
+ * 仍然只放行真正指向本地 index.html 的 frame（防 UNC 注入的语义不变）。
+ */
+function isTrustedUrl(url) {
+  if (!url || !/^file:/i.test(url)) return false;
+  const norm = p => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  try {
+    const { fileURLToPath } = require('url');
+    if (norm(fileURLToPath(url)) === norm(_appEntryPath)) return true;
+  } catch { /* 反解失败，尝试下面对 UNC 原始形式的解析 */ }
+
+  // UNC 兼容：win.loadFile() 在 UNC 路径下会生成
+  //   file:///\\server\share\app\renderer\index.html
+  // （triple-slash + 反斜杠 UNC），fileURLToPath 无法正确反解这种形式。
+  // 这里手动剥掉 file:/// 前缀，把剩余部分当作 Windows 路径归一化后比对。
+  if (/^file:\/\/\//i.test(url)) {
+    let rest = url.slice(8);                 // 去掉 file:///
+    let decoded;
+    try { decoded = decodeURIComponent(rest); } catch { decoded = rest; }
+    decoded = decoded.replace(/\//g, '\\');  // loadFile 可能混用正斜杠
+    // 仅当它看起来是本机 UNC 路径（\\host\share\...）或盘符路径时才接受
+    if (/^\\\\[^\\]+\\[^\\]+/.test(decoded) || /^[A-Za-z]:\\/.test(decoded)) {
+      if (norm(decoded) === norm(_appEntryPath)) return true;
+    }
+  }
+
+  // 兜底：接受原始的精确 URL 比对
+  return url === appEntryUrl();
+}
+
 function isTrustedFrame(frame) {
   if (!frame) return false;
   try {
-    return frame.url === appEntryUrl();
+    return isTrustedUrl(frame.url);
   } catch { return false; }
 }
 
@@ -2045,12 +2089,9 @@ function createWindow() {
   // ⚠ 2026-11-15 审计 B-2：原判断是 `url.startsWith('file://')`，
   //   放行了 UNC 形式的 `file://host/share/...` —— 窗口仍会被导航到
   //   远端 SMB 上的页面，那里同样继承 window.api。现在改为**精确比对**
-  //   本地 index.html 的 file URL，其余一律拒绝。
-  const { pathToFileURL } = require('url');
-  const APP_ENTRY = pathToFileURL(
-    path.join(__dirname, 'renderer', 'index.html')).href;
+  //   本地 index.html 的路径（归一化比对，兼容 UNC/空格/中文安装路径），其余一律拒绝。
   win.webContents.on('will-navigate', (e, url) => {
-    if (url !== APP_ENTRY) e.preventDefault();
+    if (!isTrustedUrl(url)) e.preventDefault();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // 禁止 webview 内嵌（本应用不需要）
