@@ -112,9 +112,9 @@ object ContractErrors {
         Rule(Regex("prikey|secret_key|key file|key must", RegexOption.IGNORE_CASE), "私钥格式错误", "私钥应为 64 位十六进制（不含 0x）"),
         Rule(Regex("NotFindContract", RegexOption.IGNORE_CASE), "找不到合约", "合约可能尚未部署，或地址写错"),
         Rule(Regex("Cannot find module|MODULE_NOT_FOUND", RegexOption.IGNORE_CASE), "程序文件缺失", "安装不完整，请重装"),
-        Rule(Regex("ECONNREFUSED|socket hang up|ECONNRESET|ENOTFOUND", RegexOption.IGNORE_CASE), "连不上节点/预言机", "检查地址与端口，或目标服务是否在运行"),
-        Rule(Regex("timeout|timed out", RegexOption.IGNORE_CASE), "请求超时", "节点/预言机响应慢或不可达"),
-        Rule(Regex("HTTP 5\\d\\d|Bad Gateway|Service Unavailable", RegexOption.IGNORE_CASE), "服务端错误", "节点/预言机暂时不可用，稍后重试"),
+        Rule(Regex("ECONNREFUSED|socket hang up|ECONNRESET|ENOTFOUND", RegexOption.IGNORE_CASE), "连不上节点/索引器", "检查地址与端口，或目标服务是否在运行"),
+        Rule(Regex("timeout|timed out", RegexOption.IGNORE_CASE), "请求超时", "节点/索引器响应慢或不可达"),
+        Rule(Regex("HTTP 5\\d\\d|Bad Gateway|Service Unavailable", RegexOption.IGNORE_CASE), "服务端错误", "节点/索引器暂时不可用，稍后重试"),
     )
 
     /** 合约返回码 → 人话。 */
