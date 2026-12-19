@@ -40,8 +40,8 @@
     'share-in':    { key: 'tx.shareIn',    icon: '↓', cls: 'in'   },
     'share-out':   { key: 'tx.shareOut',   icon: '↑', cls: 'out'  },
     'swap':        { key: 'tx.swap',       icon: '⇄', cls: 'swap' },
-    'swap-buy':    { key: 'tx.swapBuy',    icon: '⇄', cls: 'swap' },
-    'swap-sell':   { key: 'tx.swapSell',   icon: '⇄', cls: 'swap' },
+    'swap-buy':    { key: 'tx.swapBuy',    icon: '⇄', cls: 'buy'  },
+    'swap-sell':   { key: 'tx.swapSell',   icon: '⇄', cls: 'sell' },
     'lp-add':      { key: 'tx.lpAdd',      icon: '↑', cls: 'out' },
     'lp-remove':   { key: 'tx.lpRemove',   icon: '↓', cls: 'in'  },
     'lp-claim':    { key: 'tx.lpClaim',    icon: '↓', cls: 'in'  },
@@ -307,7 +307,11 @@
         const m = META[r.kind] || META.other;
         const amt = fmtAmount(r);
         const names = (r.names || []).join(',');
-        const peer = (r.counterparty || r.actor || '');
+        /* 2026-12-20：与合约交互的记录，counterparty 是合约地址，一列全是合约
+           看不出谁在操作 → 命中合约地址时改显示 actor（交易主体）。 */
+        const _contract = String((CFG && CFG.contract) || '').toLowerCase();
+        let peer = (r.counterparty || r.actor || '');
+        if (peer && _contract && String(peer).toLowerCase() === _contract && r.actor) peer = r.actor;
         const peerShown = peer ? addrShort(peer) : '';
         const peerHtml = peer
           ? `<span class="tx-peer" title="${esc(peer)}">${esc(peerShown)}</span>`
