@@ -950,6 +950,7 @@ const TABS = [
   // 金库分红：fund 内的子视图（保留旧 id 兼容直接跳转），不占侧栏
   { id:'vault',   group:'defi',   labelKey:'tab.vault',   cls:'vault', hidden:true },
   // 系统
+  { id:'rank',     group:'system', labelKey:'tab.rank',    ico:'🏆' },
   { id:'tools',    group:'system', labelKey:'tab.tools',   ico:'⋯' },
   { id:'settings', group:'system', labelKey:'tab.settings', ico:'⚙' },
 ];
@@ -1219,6 +1220,7 @@ function renderPanels() {
     }
     return;
   }
+  if (S.tab === 'rank')  return renderRankPage(host);
   if (S.tab === 'tools') return renderToolsPanel(host);
   if (S.tab === 'fund')  return renderFundPanel(host);
   // vault 已并入 fund（2026-12-10），但保留该分支以兼容旧链接直接跳转
@@ -1484,6 +1486,168 @@ function renderProtoPage(host) {
   host.appendChild(wrap);
   // 若已有缓存则立刻画
   if (S.proto) renderProtocol(S.proto);
+}
+
+/* ============================================================================
+   排行榜页（2026-12-22 v0.4.9）
+   ----------------------------------------------------------------------------
+   6 个公开榜，全部来自现有只读接口（主进程 rank:data 聚合，60s 缓存）：
+     · hacds 持仓  —— 链上余额 + 合约内配额（due）
+     · AMM 交易量  —— swap 成交额（HAC 侧，买入+卖出）
+     · AMM 流动性  —— LP 份额 + 待领奖励（HAC / hacds）
+     · HACD 持仓   —— 链上钻石数量
+     · 借贷活跃    —— 有债务/抵押的地址（来自 /snapshot）
+     · 活跃度      —— 与合约交互的交易笔数
+   ============================================================================ */
+const RANK_TABS = [
+  { id: 'holders', key: 'rank.tab.holders' },
+  { id: 'vol',     key: 'rank.tab.vol' },
+  { id: 'lp',      key: 'rank.tab.lp' },
+  { id: 'hacd',    key: 'rank.tab.hacd' },
+  { id: 'loan',    key: 'rank.tab.loan' },
+  { id: 'active',  key: 'rank.tab.active' },
+];
+
+/** 地址缩写 + 复制按钮（复用全局 copyBtn）。 */
+function _rankAddr(a) {
+  const s = String(a || '');
+  const short = s.length > 16 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
+  return `<span class="tx-peer" title="${esc(s)}">${esc(short)}</span>${copyBtn(s)}`
+    + (S.addr && s === S.addr ? ` <span class="admin-badge">${esc(t('rank.you'))}</span>` : '');
+}
+
+/** hacds 数字格式化（带千分位）。 */
+function _rankDs(v) {
+  try { return BigInt(String(v || '0')).toLocaleString('en-US'); }
+  catch (e) { return String(v || '0'); }
+}
+/** HAC（zhu → HAC，保留 4 位）。 */
+function _rankHac(v) {
+  const n = Number(v || 0) / 1e8;
+  if (!isFinite(n)) return '—';
+  return n.toLocaleString('en-US', { maximumFractionDigits: 4 });
+}
+
+function renderRankPage(host) {
+  if (!S.rankTab) S.rankTab = 'holders';
+  host.innerHTML = '';          // 切榜时先清空旧内容（否则会叠加两套表格）
+  const wrap = document.createElement('div');
+  wrap.className = 'rank-page';
+  wrap.style.maxWidth = 'none';
+  wrap.innerHTML = `
+    <div class="card rank-head" style="max-width:none">
+      <div class="card-hd" style="margin-bottom:8px">${t('rank.title')}
+        <span class="muted" style="font-size:11.5px;font-weight:400;margin-left:8px">${t('rank.sub')}</span>
+      </div>
+      <div class="rank-tabs" id="rankTabs"></div>
+      <div class="rank-note" id="rankNote"></div>
+    </div>
+    <div class="card" style="max-width:none" id="rankBody"><div class="muted">${t('rank.loading')}</div></div>`;
+  host.appendChild(wrap);
+
+  const tabsEl = wrap.querySelector('#rankTabs');
+  tabsEl.innerHTML = RANK_TABS.map(x =>
+    `<button class="rank-tab${S.rankTab === x.id ? ' on' : ''}" data-rt="${x.id}">${t(x.key)}</button>`).join('');
+  tabsEl.querySelectorAll('[data-rt]').forEach(b => {
+    b.onclick = () => { S.rankTab = b.dataset.rt; renderRankPage(host); };
+  });
+
+  const body = wrap.querySelector('#rankBody');
+  const note = wrap.querySelector('#rankNote');
+
+  const paint = (d) => {
+    if (!d || !d.rows) { body.innerHTML = `<div class="muted">${t('rank.noData')}</div>`; return; }
+    const rows = d.rows.slice();
+    const tab = S.rankTab;
+    const esc2 = esc;
+    let head = '', html = '';
+    if (tab === 'holders') {
+      note.textContent = t('rank.holders.note');
+      rows.sort((a, b) => (BigInt(b.hacdsTotal || '0') > BigInt(a.hacdsTotal || '0') ? 1 : -1));
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.col.val')}</th>
+        <th style="text-align:right">${t('rank.holders.onchain')}</th>
+        <th style="text-align:right">${t('rank.holders.due')}</th></tr>`;
+      html = rows.map((r, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
+        <td class="mono" style="text-align:right;font-weight:600">${esc2(_rankDs(r.hacdsTotal))} <span class="muted" style="font-weight:400">hacds</span></td>
+        <td class="mono" style="text-align:right">${esc2(_rankDs(r.hacdsOnchain))}</td>
+        <td class="mono" style="text-align:right">${esc2(_rankDs(r.hacdsDue))}</td></tr>`).join('');
+    } else if (tab === 'vol') {
+      note.textContent = t('rank.vol.note');
+      rows.sort((a, b) => (b.hacVol || 0) - (a.hacVol || 0));
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.col.val')}</th>
+        <th style="text-align:right">${t('rank.col.count')}</th></tr>`;
+      html = rows.map((r, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
+        <td class="mono" style="text-align:right;font-weight:600">${esc2(_rankHac(r.hacVol * 1e8))} <span class="muted" style="font-weight:400">HAC</span></td>
+        <td class="mono" style="text-align:right">${r.swapCount} ${esc2(t('rank.vol.deals'))}</td></tr>`).join('');
+    } else if (tab === 'lp') {
+      note.textContent = t('rank.lp.note');
+      const totalLp = Number(d.pool && d.pool.lpTotal) || 0;
+      rows.sort((a, b) => (Number(b.lpShare) || 0) - (Number(a.lpShare) || 0));
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.lp.share')}</th>
+        <th style="text-align:right">${t('rank.lp.pct')}</th>
+        <th style="text-align:right">${t('rank.lp.pendHac')}</th>
+        <th style="text-align:right">${t('rank.lp.pendDs')}</th></tr>`;
+      html = rows.filter(r => Number(r.lpShare) > 0).map((r, i) => {
+        const pct = totalLp > 0 ? (Number(r.lpShare) / totalLp * 100) : 0;
+        return `<tr>
+          <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
+          <td class="mono" style="text-align:right;font-weight:600">${esc2(_rankDs(r.lpShare))}</td>
+          <td class="mono" style="text-align:right">${pct.toFixed(4)}%</td>
+          <td class="mono" style="text-align:right;color:var(--green)">${esc2(_rankHac(r.pendHac))} <span class="muted" style="font-weight:400">HAC</span></td>
+          <td class="mono" style="text-align:right;color:var(--gold)">${esc2(_rankDs(r.pendDs))} <span class="muted" style="font-weight:400">hacds</span></td></tr>`;
+      }).join('');
+    } else if (tab === 'hacd') {
+      note.textContent = t('rank.hacd.note');
+      rows.sort((a, b) => (b.diamonds || 0) - (a.diamonds || 0));
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">HACD</th></tr>`;
+      html = rows.filter(r => (r.diamonds || 0) > 0).map((r, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
+        <td class="mono" style="text-align:right;font-weight:600">${r.diamonds}</td></tr>`).join('');
+    } else if (tab === 'loan') {
+      note.textContent = t('rank.loan.note');
+      const ls = (d.loans || []).slice().sort((a, b) => Number(b.debt || 0) - Number(a.debt || 0));
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.loan.debt')}</th>
+        <th style="text-align:right">${t('rank.loan.coll')}</th>
+        <th style="text-align:right">${t('rank.loan.health')}</th></tr>`;
+      html = ls.map((r, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
+        <td class="mono" style="text-align:right;font-weight:600">${esc2(_rankHac(r.debt))} <span class="muted" style="font-weight:400">HAC</span></td>
+        <td class="mono" style="text-align:right">${esc2(_rankDs(r.coll))} <span class="muted" style="font-weight:400">hacds</span></td>
+        <td class="mono" style="text-align:right">${r.health == null ? '—' : (r.health === 999 ? t('p.noLoan') : (r.healthPct != null ? r.healthPct + '%' : r.health))}</td></tr>`).join('');
+    } else {
+      note.textContent = t('rank.active.note');
+      rows.sort((a, b) => (b.txCount || 0) - (a.txCount || 0));
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.col.count')}</th>
+        <th style="text-align:right">${t('rank.active.swaps')}</th></tr>`;
+      html = rows.filter(r => (r.txCount || 0) > 0).map((r, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
+        <td class="mono" style="text-align:right;font-weight:600">${r.txCount}</td>
+        <td class="mono" style="text-align:right">${r.swapCount}</td></tr>`).join('');
+    }
+    if (!html) { body.innerHTML = `<div class="muted">${t('rank.empty')}</div>`; return; }
+    body.innerHTML = `<table class="wtable rank-table">${head}${html}</table>`;
+  };
+
+  (async () => {
+    const r = await window.api.rankData({ node: S.cfg.node, contract: S.cfg.contract, indexer: S.cfg.indexer, force: !!S.rankForce });
+    S.rankForce = false;
+    if (!r || !r.ok) {
+      body.innerHTML = `<div class="muted">${esc(t('rank.fail'))}${esc((r && r.error) || '')}</div>`;
+      return;
+    }
+    if (S.tab !== 'rank') return;   // 已经切走就不画了
+    paint(r.data);
+  })().catch(e => {
+    body.innerHTML = `<div class="muted">${esc(t('rank.fail'))}${esc(String(e))}</div>`;
+  });
 }
 
 /* ============================================================================
@@ -5452,7 +5616,10 @@ $('#pingNet').onclick = async () => {
   }
 };
 $('#clearLog').onclick = () => { $('#log').innerHTML = ''; };
-$('#btnRefresh').onclick = () => refreshOverview();
+$('#btnRefresh').onclick = () => {
+  if (S.tab === 'rank') { S.rankForce = true; renderPanels(); return; }   // 排行榜页：重绘即强制刷新
+  refreshOverview();
+};
 
 // ===================== 钱包 UI =====================
 async function setAccount(addr, unlocked) {
@@ -6422,9 +6589,13 @@ function setCollapsed(paneEl, on) {
 }
 function initPanelToggles() {
   // 2026-12-17：原首页三卡折叠控件已随三卡移除（概览/资产/协议/借贷各自成页）。
-  //   日志改为按需抽屉（默认隐藏），由顶栏错误提示或「设置 → 查看日志」打开。
+  // 2026-12-22（v0.4.9）：日志改为**默认显示**（用户要求）——底部常驻，可点 ✕ 收起，
+  //   或从「设置 → 查看日志」再打开。
   const logwrap = $('#logwrap');
-  if (logwrap) logwrap.hidden = true;
+  if (logwrap) {
+    logwrap.hidden = false;
+    const lg0 = $('#log'); if (lg0) lg0.scrollTop = lg0.scrollHeight;
+  }
   const openLog = () => {
     if (!logwrap) return;
     logwrap.hidden = !logwrap.hidden;
