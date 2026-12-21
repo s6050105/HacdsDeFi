@@ -92,4 +92,30 @@ contextBridge.exposeInMainWorld('api', {
   checkNodeUpdate: () => ipcRenderer.invoke('localnode:checkUpdate'),
   startKeeper: (opts) => ipcRenderer.invoke('localnode:startKeeper', opts),
   stopKeeper: () => ipcRenderer.invoke('localnode:stopKeeper'),
+
+  // ---- 钱包客户端自更新（2026-12-22 v0.5.1）----
+  // 检查 -> 提示 -> 用户确认 -> 下载（带进度）-> 打开安装包
+  checkAppUpdate: (opts) => ipcRenderer.invoke('appupdate:check', opts),
+  checkAppUpdateQuiet: () => ipcRenderer.invoke('appupdate:checkQuiet'),
+  appUpdateInfo: () => ipcRenderer.invoke('appupdate:info'),
+  downloadAppUpdate: (asset) => ipcRenderer.invoke('appupdate:download', { asset }),
+  cancelAppUpdate: () => ipcRenderer.invoke('appupdate:cancel'),
+  skipAppVersion: (version) => ipcRenderer.invoke('appupdate:skip', { version }),
+  installAppUpdate: (filePath) => ipcRenderer.invoke('appupdate:install', { filePath }),
+  openAppRelease: () => ipcRenderer.invoke('appupdate:openRelease'),
+  onAppUpdateAvailable: (cb) => {
+    const h = (_e, info) => cb(info);
+    ipcRenderer.on('appupdate:available', h);
+    return () => ipcRenderer.removeListener('appupdate:available', h);
+  },
+  onAppUpdateProgress: (cb) => {
+    const h = (_e, p) => cb(p);
+    ipcRenderer.on('appupdate:progress', h);
+    return () => ipcRenderer.removeListener('appupdate:progress', h);
+  },
+  onAppUpdateLog: (cb) => {
+    const h = (_e, line) => cb(line);
+    ipcRenderer.on('appupdate:log', h);
+    return () => ipcRenderer.removeListener('appupdate:log', h);
+  },
 });
