@@ -1437,3 +1437,31 @@ main{flex:1; overflow:auto; padding:14px 16px; min-height:0}
   .tx-col-amt { flex-basis:110px }
   .tx-col-type { flex-basis:92px }
 }
+
+/* ---------- 钱包自更新（2026-12-22 v0.5.1） ---------- */
+.upd-progress{height:6px; background:var(--bg-elev); border-radius:3px; overflow:hidden; margin-top:10px}
+.upd-progress-bar{height:100%; width:0; background:var(--blue); border-radius:3px; transition:width .2s}
+.upd-progress-txt{font-size:12px; color:var(--text-dim); margin-top:6px}
+.upd-notes{
+  max-height:180px; overflow:auto; margin-top:10px; padding:10px 12px;
+  background:var(--bg-elev); border:1px solid var(--border); border-radius:8px;
+  font-size:12.5px; line-height:1.6; color:var(--text-dim); white-space:pre-wrap;
+}
+.upd-meta{display:flex; gap:14px; flex-wrap:wrap; margin-top:8px; font-size:12px; color:var(--text-dim)}
+.upd-meta b{color:var(--text)}
+.upd-tag{
+  display:inline-block; padding:1px 7px; margin-left:6px; font-size:11px; border-radius:6px;
+  background:var(--blue-glow); color:var(--blue); border:1px solid var(--blue-dim);
+}
+.upd-ok{color:var(--green)}
+.upd-err{color:var(--red)}
+#settingsPage .upd-progress{margin-top:10px}
+/* ---------- 稀有钻榜：HIP-5 图样（2026-12-22） ---------- */
+.rk-thumb{ width:48px; padding:2px 0 !important; }
+.rk-thumb svg{ display:block; width:44px; height:44px; }
+.rk-nosvg{ color:var(--text-faint); font-size:18px; }
+.rk-rep{ display:inline-flex; align-items:center; gap:7px; }
+.rk-rep svg{ display:block; width:34px; height:34px; flex:none; }
+.rk-rep-name{ font-family:var(--mono); font-size:12px; color:var(--text-dim); }
+/* HIP-5 SVG 的结构线（CreateDiamondImageTagSVG 内部会注入 .st16，这里兜底） */
+svg.dvhip5 .st16{ fill:none; stroke:#F5E1DA; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
