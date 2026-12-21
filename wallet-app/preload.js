@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('api', {
   // txList 只读缓存（快），txSync 触发增量扫描（慢，首次几秒）
   txList: (req) => ipcRenderer.invoke('txhistory:list', req),
   txSync: (req) => ipcRenderer.invoke('txhistory:sync', req),
+  // 排行榜聚合数据（2026-12-22 v0.4.9）
+  rankData: (req) => ipcRenderer.invoke('rank:data', req),
   // 清算模块（D51）
   liqSync: (req) => ipcRenderer.invoke('liq:sync', req),
   liqSnapshot: (req) => ipcRenderer.invoke('liq:snapshot', req),
