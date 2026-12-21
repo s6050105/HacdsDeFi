@@ -2292,7 +2292,7 @@ handle('rank:lpEarned', async (_e, { node, contract, force }) => {
   } catch (e) { return { ok: false, error: String(e) }; }
 });
 
-handle('rank:hacdScore', async (_e, { node, force, mode, limit }) => {
+handle('rank:hacdScore', async (_e, { node, force, mode, limit, offset, minScore }) => {
   try {
     const base = (node || NODE_DEFAULT).replace(/\/$/, '');
     const ud = app.getPath('userData');
@@ -2317,6 +2317,10 @@ handle('rank:hacdScore', async (_e, { node, force, mode, limit }) => {
       } finally { _rankHacdSyncing = false; }
     }
     const n = Math.min(200, Math.max(10, Number(limit) || 100));
+    const off = Math.max(0, Number(offset) || 0);
+    // 稀有钻默认只看 20 分以上（2026-12-22 用户指定）：
+    // 全库 14 万颗里低于 20 分的占 92%，混在榜里既没参考价值又拖慢翻页。
+    const minSc = (minScore == null) ? 20 : Math.max(0, Number(minScore) || 0);
     /* 口径（2026-12-22 合并）：
      *   diamonds —— 按单颗钻石排（原「单颗最高分」+「单颗排名」合一）：
      *                每行一颗钻，带 HIP-5 图样 / 名字 / 分数 / 持有者 / 全库名次
@@ -2339,13 +2343,13 @@ handle('rank:hacdScore', async (_e, { node, force, mode, limit }) => {
         rows = rows.map((r) => ({ ...r, bestDiamond: bests[r.owner] || null }));
       } catch (e) { console.warn('[rank] 代表作补齐失败：', e.message); }
     } else {
-      rows = db.topByScore(n);
-      // 老库（v0.5.0 建的）没有 visual_gene —— 只补上榜这些编号，不重扫全库
+      rows = db.topByScore(n, off, minSc);
+      // 老库（v0.5.0 建的）没有 visual_gene —— 只补当前这一页的编号，不重扫全库
       try {
         const r = await db.fillGenes(base, rows.map((x) => x.number));
         if (r && r.filled) {
           console.log('[rank] 补拉 HIP-5 基因 ' + r.filled + '/' + r.needed + ' 颗');
-          rows = db.topByScore(n);   // 重新取，带上刚补的 visual_gene
+          rows = db.topByScore(n, off, minSc);   // 重新取，带上刚补的 visual_gene
         }
       } catch (e) { console.warn('[rank] 补拉基因失败：', e.message); }
       // 全库名次（1-based）
@@ -2354,8 +2358,12 @@ handle('rank:hacdScore', async (_e, { node, force, mode, limit }) => {
         rows = rows.map((x) => ({ ...x, rank: rk[x.number] || null }));
       } catch (e) {}
     }
+    const totalCount = (m === 'owner') ? rows.length : db.countByScore(minSc);
     db.close();
-    return { ok: true, data: { at: Date.now(), mode: m, stats, rows } };
+    return { ok: true, data: {
+      at: Date.now(), mode: m, stats, rows,
+      minScore: minSc, offset: off, limit: n, total: totalCount,
+    } };
   } catch (e) { return { ok: false, error: String(e) }; }
 });
 
