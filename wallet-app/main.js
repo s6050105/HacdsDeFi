@@ -377,6 +377,8 @@ const ALLOW_LOOPBACK = process.env.HACDS_ALLOW_LOOPBACK === '1';
    与 ALLOW_LOOPBACK 的关系：那个开关仍然控制「用户配置里的任意回环地址」，
    这里是一份独立的、写死在代码里的最小白名单，两者互不放大。
    --------------------------------------------------------------------------- */
+// 本地全节点 RPC 基址（建库专用：排行榜只允许走这里，不打远程）
+const LOCAL_NODE_RPC = 'http://127.0.0.1:8082';
 const LOCAL_SERVICE_ORIGINS = new Set([
   'http://127.0.0.1:8082',   // 全节点 RPC
   'http://127.0.0.1:8124',   // 索引器
@@ -825,6 +827,33 @@ function ensureLocalNode() {
     onState: (st) => { try { win && win.webContents.send('localnode:state', st); } catch (e) {} },
   });
   return localNode;
+}
+
+/* 排行榜建库**只允许走本地节点**（2026-12-22 用户要求）。
+ *
+ * 为什么必须限制：
+ *   建 LP 重放要遍历部署以来的全部区块事件（数十万次 /query/block 与
+ *   /query/transaction），建 HACD 评分库要逐颗查 14 万次 /query/diamond。
+ *   这些量级打在自己机器上的全节点没问题，打到 api.hacds.com（Cloudflare
+ *   Worker 反代）就是滥用 —— 既慢又可能被限流/封禁。
+ *
+ * 而且远程节点还查不到历史：Worker 只反代当前状态类接口，
+ * 遍历历史区块本来就要靠本地。所以「用远程建库」既不合适也基本不可行。
+ *
+ * 返回 { ok, base } 或 { ok:false, reason }。reason 给渲染层做提示：
+ *   'no-local-node' —— 本地节点没启用/没就绪，提示用户先启动
+ *   'not-ready'     —— 起了但在同步，提示等追平
+ */
+function rankLocalNodeBase() {
+  if (!localNode) return { ok: false, reason: 'no-local-node' };
+  const st = localNode.getState ? localNode.getState() : null;
+  if (!st || !st.enabled) return { ok: false, reason: 'no-local-node' };
+  // 只要节点进程在跑、RPC 能应答就允许建库；不要求完全追平 ——
+  // 建库是只读遍历，落后的部分下次增量会补上，但必须提示当前高度。
+  if (st.node !== 'ready' && st.node !== 'syncing') {
+    return { ok: false, reason: 'not-ready', state: st };
+  }
+  return { ok: true, base: LOCAL_NODE_RPC, height: st.height || null, syncing: st.node === 'syncing', state: st };
 }
 
 /** 读取当前配置里的合约地址（本地服务需要）。 */
@@ -2254,7 +2283,14 @@ let _rankHacdSyncing = false;
 
 handle('rank:lpEarned', async (_e, { node, contract, force }) => {
   try {
-    const base = (node || NODE_DEFAULT).replace(/\/$/, '');
+    /* ⚠ 建库**只用本地节点**，忽略渲染层传来的 node（2026-12-22）。
+     * 传进来的 S.cfg.node 在「自动切到本地」之前可能仍是远程地址，
+     * 拿它遍历几十万块历史会打爆 api.hacds.com。 */
+    const ln = rankLocalNodeBase();
+    if (!ln.ok) {
+      return { ok: false, error: 'need-local-node', needLocalNode: true, reason: ln.reason, state: ln.state || null };
+    }
+    const base = ln.base;
     const ud = app.getPath('userData');
     // 已建好且未强制 → 若快照落后 head 太多（>3 块）则增量续跑，否则直接读快照
     const snap = rankLib.loadLpSnap(ud);
@@ -2294,7 +2330,12 @@ handle('rank:lpEarned', async (_e, { node, contract, force }) => {
 
 handle('rank:hacdScore', async (_e, { node, force, mode, limit, offset, minScore }) => {
   try {
-    const base = (node || NODE_DEFAULT).replace(/\/$/, '');
+    // 同上：逐颗查 14 万次要打在自己机器上，不走远程
+    const ln = rankLocalNodeBase();
+    if (!ln.ok) {
+      return { ok: false, error: 'need-local-node', needLocalNode: true, reason: ln.reason, state: ln.state || null };
+    }
+    const base = ln.base;
     const ud = app.getPath('userData');
     const db = new rankLib.HacdScoreDb(path.join(ud, 'rank-hacd.db'));
     let needSync = true;
