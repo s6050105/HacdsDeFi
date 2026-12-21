@@ -1500,12 +1500,14 @@ function renderProtoPage(host) {
      · 活跃度      —— 与合约交互的交易笔数
    ============================================================================ */
 const RANK_TABS = [
-  { id: 'holders', key: 'rank.tab.holders' },
-  { id: 'vol',     key: 'rank.tab.vol' },
-  { id: 'lp',      key: 'rank.tab.lp' },
-  { id: 'hacd',    key: 'rank.tab.hacd' },
-  { id: 'loan',    key: 'rank.tab.loan' },
-  { id: 'active',  key: 'rank.tab.active' },
+  { id: 'holders',  key: 'rank.tab.holders' },
+  { id: 'vol',      key: 'rank.tab.vol' },
+  { id: 'lp',       key: 'rank.tab.lp' },
+  { id: 'lpEarned', key: 'rank.tab.lpEarned' },
+  { id: 'hacd',     key: 'rank.tab.hacd' },
+  { id: 'hacdScore',key: 'rank.tab.hacdScore' },
+  { id: 'loan',     key: 'rank.tab.loan' },
+  { id: 'active',   key: 'rank.tab.active' },
 ];
 
 /** 地址缩写 + 复制按钮（复用全局 copyBtn）。 */
@@ -1636,17 +1638,143 @@ function renderRankPage(host) {
     body.innerHTML = `<table class="wtable rank-table">${head}${html}</table>`;
   };
 
+  const fail = (msg) => { body.innerHTML = `<div class="muted">${esc(t('rank.fail'))}${esc(msg || '')}</div>`; };
+
+  /* 建库中（syncing）时自动重试：避免并发点击卡在「同步中」 */
+  const _retrySync = async (fn, ms = 2500, max = 120) => {
+    for (let i = 0; i < max; i++) {
+      const r = await fn();
+      if (!r || !r.syncing) return r;
+      await new Promise(x => setTimeout(x, ms));
+    }
+    return { ok: false, error: 'syncing' };
+  };
+
+  /* ---- 新榜：LP 累计已领取（事件重放）---- */
+  const loadLpEarned = async (force) => {
+    body.innerHTML = `<div class="muted">${t('rank.lpEarned.syncing')}</div>
+      <div class="rank-progress"><div class="rank-progress-bar"></div></div>
+      <div class="rank-progress-txt">${t('rank.lpEarned.progress')} 0%</div>`;
+    const prog = (p) => {
+      const pct = p.total ? Math.floor(p.done * 100 / p.total) : 0;
+      const bar = body.querySelector('.rank-progress-bar');
+      if (bar) { bar.style.width = pct + '%'; const tx = body.querySelector('.rank-progress-txt'); if (tx) tx.textContent = `${t('rank.lpEarned.progress')} ${pct}% (${p.done}/${p.total})`; }
+    };
+    const off = window.api.onRankProgress ? window.api.onRankProgress((p) => { if (p.kind === 'lp') prog(p); }) : () => {};
+    let r;
+    try { r = await _retrySync(() => window.api.rankLpEarned({ node: S.cfg.node, contract: S.cfg.contract, force: !!force })); }
+    catch (e) { off(); return fail(String(e)); }
+    off();
+    if (S.tab !== 'rank' || S.rankTab !== 'lpEarned') return;
+    if (!r || !r.ok) {
+      if (r && r.syncing) { body.innerHTML = `<div class="muted">${t('rank.lpEarned.syncing')}</div>`; return; }
+      return fail((r && r.error) || '');
+    }
+    const d = r.data;
+    if (!d.rows || !d.rows.length) {
+      body.innerHTML = `<div class="muted">${t('rank.empty')}</div>
+        <div style="margin-top:10px"><button class="rank-build" id="rankLpBuild">${t('rank.lpEarned.build')}</button></div>`;
+      const bb = body.querySelector('#rankLpBuild'); if (bb) bb.onclick = () => loadLpEarned(true);
+      return;
+    }
+    note.textContent = t('rank.lpEarned.note');
+    const rows = d.rows.slice().sort((a, b) => Number(BigInt(b.totalHac) - BigInt(a.totalHac)));
+    const head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+      <th style="text-align:right">${t('rank.lpEarned.harvestHac')}</th>
+      <th style="text-align:right">${t('rank.lpEarned.harvestDs')}</th>
+      <th style="text-align:right">${t('rank.lpEarned.total')}</th>
+      <th style="text-align:right">${t('rank.lpEarned.ev')}</th></tr>`;
+    const html = rows.map((r2, i) => `<tr>
+      <td class="rank-no">${i + 1}</td><td>${_rankAddr(r2.addr)}</td>
+      <td class="mono" style="text-align:right;color:var(--green)">${esc(_rankHac(r2.harvestHac))} <span class="muted" style="font-weight:400">HAC</span></td>
+      <td class="mono" style="text-align:right;color:var(--gold)">${esc(_rankDs(r2.harvestDs))}</td>
+      <td class="mono" style="text-align:right;font-weight:600">${esc(_rankHac(r2.totalHac))} <span class="muted" style="font-weight:400">HAC</span></td>
+      <td class="mono" style="text-align:right">${r2.harvestEv}</td></tr>`).join('');
+    body.innerHTML = `<table class="wtable rank-table">${head}${html}</table>
+      <div class="muted" style="font-size:11.5px;margin-top:8px">${esc(t('rank.lpEarned.progress'))}: ${esc(String(d.lastHeight || 0))}</div>`;
+  };
+
+  /* ---- 新榜：HACD 稀有钻（评分库）---- */
+  const loadHacdScore = async (force, mode) => {
+    const m = mode || S.rankHacdMode || 'owner';
+    S.rankHacdMode = m;
+    body.innerHTML = `<div class="muted">${t('rank.hacdScore.syncing')}</div>
+      <div class="rank-progress"><div class="rank-progress-bar"></div></div>
+      <div class="rank-progress-txt">${t('rank.hacdScore.progress')} 0%</div>`;
+    const off = window.api.onRankProgress ? window.api.onRankProgress((p) => {
+      if (p.kind !== 'hacd') return;
+      const pct = p.total ? Math.floor(p.done * 100 / p.total) : 0;
+      const bar = body.querySelector('.rank-progress-bar');
+      if (bar) { bar.style.width = pct + '%'; const tx = body.querySelector('.rank-progress-txt'); if (tx) tx.textContent = `${t('rank.hacdScore.progress')} ${pct}% (${p.done}/${p.total})`; }
+    }) : () => {};
+    let r;
+    try { r = await _retrySync(() => window.api.rankHacdScore({ node: S.cfg.node, force: !!force, mode: m, limit: 100 })); }
+    catch (e) { off(); return fail(String(e)); }
+    off();
+    if (S.tab !== 'rank' || S.rankTab !== 'hacdScore') return;
+    if (!r || !r.ok) {
+      if (r && r.syncing) { body.innerHTML = `<div class="muted">${t('rank.hacdScore.syncing')}</div>`; return; }
+      return fail((r && r.error) || '');
+    }
+    const d = r.data;
+    note.textContent = t('rank.hacdScore.note');
+    // 模式切换按钮
+    const seg = `<div class="seg" style="margin-bottom:10px">
+      <button data-hm="owner" class="${m === 'owner' ? 'on' : ''}">${t('rank.hacdScore.byOwner')}</button>
+      <button data-hm="best" class="${m === 'best' ? 'on' : ''}">${t('rank.hacdScore.byBest')}</button>
+      <button data-hm="score" class="${m === 'score' ? 'on' : ''}">${t('rank.hacdScore.byScore')}</button>
+    </div>`;
+    let head = '', html = '';
+    if (m === 'score') {
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.hacdScore.col.name')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.score')}</th>
+        <th>${t('rank.hacdScore.col.owner')}</th></tr>`;
+      html = (d.rows || []).map((r2, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td class="mono">${esc(r2.name)}</td>
+        <td class="mono" style="text-align:right;font-weight:700">${r2.score}</td>
+        <td>${_rankAddr(r2.owner)}</td></tr>`).join('');
+    } else if (m === 'best') {
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.best')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.cnt')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.total')}</th></tr>`;
+      html = (d.rows || []).map((r2, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r2.owner)}</td>
+        <td class="mono" style="text-align:right;font-weight:700">${r2.best}</td>
+        <td class="mono" style="text-align:right">${r2.cnt}</td>
+        <td class="mono" style="text-align:right">${r2.total}</td></tr>`).join('');
+    } else {
+      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.total')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.cnt')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.best')}</th></tr>`;
+      html = (d.rows || []).map((r2, i) => `<tr>
+        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r2.owner)}</td>
+        <td class="mono" style="text-align:right;font-weight:700">${r2.total}</td>
+        <td class="mono" style="text-align:right">${r2.cnt}</td>
+        <td class="mono" style="text-align:right">${r2.best}</td></tr>`).join('');
+    }
+    const stats = d.stats || {};
+    body.innerHTML = seg
+      + (html ? `<table class="wtable rank-table">${head}${html}</table>` : `<div class="muted">${t('rank.empty')}</div>`)
+      + `<div class="muted" style="font-size:11.5px;margin-top:8px">${esc(t('rank.hacdScore.stats'))} ${stats.count || 0} ${esc(t('rank.hacdScore.diamonds'))}</div>`;
+    body.querySelectorAll('[data-hm]').forEach(b => { b.onclick = () => loadHacdScore(false, b.dataset.hm); });
+  };
+
+  if (S.rankTab === 'lpEarned') { loadLpEarned(!!S.rankForce); S.rankForce = false; return; }
+  if (S.rankTab === 'hacdScore') { loadHacdScore(!!S.rankForce, S.rankHacdMode || 'owner'); S.rankForce = false; return; }
+
   (async () => {
     const r = await window.api.rankData({ node: S.cfg.node, contract: S.cfg.contract, indexer: S.cfg.indexer, force: !!S.rankForce });
     S.rankForce = false;
     if (!r || !r.ok) {
-      body.innerHTML = `<div class="muted">${esc(t('rank.fail'))}${esc((r && r.error) || '')}</div>`;
+      fail((r && r.error) || '');
       return;
     }
     if (S.tab !== 'rank') return;   // 已经切走就不画了
     paint(r.data);
   })().catch(e => {
-    body.innerHTML = `<div class="muted">${esc(t('rank.fail'))}${esc(String(e))}</div>`;
+    fail(String(e));
   });
 }
 
