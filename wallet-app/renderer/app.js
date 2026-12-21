@@ -67,6 +67,7 @@ const S = {
   otc: null,           // 表单状态，惰性初始化
   otcTx: null,         // 最近一次构建的未签名交易体
   otcPreview: null,    // 翻译结果（{ header, actions[] }）
+  ver: '',             // 客户端版本（主进程 app.getVersion()，自更新页/顶栏共用）
 };
 
 const ASSETS = {
@@ -1565,6 +1566,10 @@ function renderRankPage(host) {
     let head = '', html = '';
     if (tab === 'holders') {
       note.textContent = t('rank.holders.note');
+      // 只显示真有 hacds 的（链上 + 合约配额 > 0）。原来把 0 值也列出来，
+      // 看起来像「一堆地址持 0 却上榜」，用户会怀疑数据错了（2026-12-22）。
+      const hv = rows.filter(r => { try { return BigInt(r.hacdsTotal || '0') > 0n; } catch (e) { return false; } });
+      rows.length = 0; rows.push(...hv);
       rows.sort((a, b) => (BigInt(b.hacdsTotal || '0') > BigInt(a.hacdsTotal || '0') ? 1 : -1));
       head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
         <th style="text-align:right">${t('rank.col.val')}</th>
@@ -1605,12 +1610,23 @@ function renderRankPage(host) {
       }).join('');
     } else if (tab === 'hacd') {
       note.textContent = t('rank.hacd.note');
-      rows.sort((a, b) => (b.diamonds || 0) - (a.diamonds || 0));
+      const hdAll = rows.filter(r => (r.diamonds || 0) > 0).sort((a, b) => (b.diamonds || 0) - (a.diamonds || 0));
+      const sum = hdAll.reduce((x, r) => x + (r.diamonds || 0), 0);
+      // 只画前 100 名：全链 1778 个持有人一次性铺进 DOM 会明显卡顿，
+      // 而第 100 名之后都是个位数颗，参考价值很低。总数在页脚注明。
+      const hd = hdAll.slice(0, 100);
       head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
-        <th style="text-align:right">HACD</th></tr>`;
-      html = rows.filter(r => (r.diamonds || 0) > 0).map((r, i) => `<tr>
+        <th style="text-align:right">HACD</th>
+        <th style="text-align:right">${t('rank.col.pct')}</th></tr>`;
+      html = hd.map((r, i) => {
+        const pct = sum > 0 ? (r.diamonds * 100 / sum) : 0;
+        return `<tr>
         <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
-        <td class="mono" style="text-align:right;font-weight:600">${r.diamonds}</td></tr>`).join('');
+        <td class="mono" style="text-align:right;font-weight:600">${r.diamonds}</td>
+        <td class="mono muted" style="text-align:right;font-size:11.5px">${pct.toFixed(2)}%</td></tr>`;
+      }).join('');
+      // 底部注明覆盖范围，避免用户以为「全链只有这些」
+      html += `<tr class="rk-sum"><td></td><td class="muted" style="font-size:11.5px">${esc(t('rank.hacd.cover', { n: hdAll.length, sum, top: hd.length }))}</td><td></td><td></td></tr>`;
     } else if (tab === 'loan') {
       note.textContent = t('rank.loan.note');
       const ls = (d.loans || []).slice().sort((a, b) => Number(b.debt || 0) - Number(a.debt || 0));
@@ -1696,7 +1712,7 @@ function renderRankPage(host) {
 
   /* ---- 新榜：HACD 稀有钻（评分库）---- */
   const loadHacdScore = async (force, mode) => {
-    const m = mode || S.rankHacdMode || 'owner';
+    const m = mode || S.rankHacdMode || 'diamonds';
     S.rankHacdMode = m;
     body.innerHTML = `<div class="muted">${t('rank.hacdScore.syncing')}</div>
       <div class="rank-progress"><div class="rank-progress-bar"></div></div>
@@ -1718,41 +1734,62 @@ function renderRankPage(host) {
     }
     const d = r.data;
     note.textContent = t('rank.hacdScore.note');
-    // 模式切换按钮
+    /* 口径切换（2026-12-22 合并）：
+     *   原来三个按钮（地址总分 / 单颗最高分 / 单颗排名）里，后两个都是
+     *   「按单颗钻石」看同一批数据 —— 只是排序列不同，拆成两个按钮反而
+     *   让人以为数据不一样。现在合并成「单颗钻石」，一行一颗钻，
+     *   同屏给出 HIP-5 图样、分数、全库名次和归属地址。
+     */
     const seg = `<div class="seg" style="margin-bottom:10px">
+      <button data-hm="diamonds" class="${m !== 'owner' ? 'on' : ''}">${t('rank.hacdScore.byDiamond')}</button>
       <button data-hm="owner" class="${m === 'owner' ? 'on' : ''}">${t('rank.hacdScore.byOwner')}</button>
-      <button data-hm="best" class="${m === 'best' ? 'on' : ''}">${t('rank.hacdScore.byBest')}</button>
-      <button data-hm="score" class="${m === 'score' ? 'on' : ''}">${t('rank.hacdScore.byScore')}</button>
     </div>`;
     let head = '', html = '';
-    if (m === 'score') {
-      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.hacdScore.col.name')}</th>
-        <th style="text-align:right">${t('rank.hacdScore.col.score')}</th>
-        <th>${t('rank.hacdScore.col.owner')}</th></tr>`;
-      html = (d.rows || []).map((r2, i) => `<tr>
-        <td class="rank-no">${i + 1}</td><td class="mono">${esc(r2.name)}</td>
-        <td class="mono" style="text-align:right;font-weight:700">${r2.score}</td>
-        <td>${_rankAddr(r2.owner)}</td></tr>`).join('');
-    } else if (m === 'best') {
-      head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
-        <th style="text-align:right">${t('rank.hacdScore.col.best')}</th>
-        <th style="text-align:right">${t('rank.hacdScore.col.cnt')}</th>
-        <th style="text-align:right">${t('rank.hacdScore.col.total')}</th></tr>`;
-      html = (d.rows || []).map((r2, i) => `<tr>
-        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r2.owner)}</td>
-        <td class="mono" style="text-align:right;font-weight:700">${r2.best}</td>
-        <td class="mono" style="text-align:right">${r2.cnt}</td>
-        <td class="mono" style="text-align:right">${r2.total}</td></tr>`).join('');
-    } else {
+    if (m === 'owner') {
       head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
         <th style="text-align:right">${t('rank.hacdScore.col.total')}</th>
         <th style="text-align:right">${t('rank.hacdScore.col.cnt')}</th>
-        <th style="text-align:right">${t('rank.hacdScore.col.best')}</th></tr>`;
-      html = (d.rows || []).map((r2, i) => `<tr>
-        <td class="rank-no">${i + 1}</td><td>${_rankAddr(r2.owner)}</td>
-        <td class="mono" style="text-align:right;font-weight:700">${r2.total}</td>
-        <td class="mono" style="text-align:right">${r2.cnt}</td>
-        <td class="mono" style="text-align:right">${r2.best}</td></tr>`).join('');
+        <th style="text-align:right">${t('rank.hacdScore.col.best')}</th>
+        <th>${t('rank.hacdScore.col.rep')}</th></tr>`;
+      html = (d.rows || []).map((r2, i) => {
+        // 代表作：该地址分数最高的那颗钻（带 HIP-5 图）
+        const bd = r2.bestDiamond || null;
+        let bsvg = '';
+        if (bd && bd.visual_gene) {
+          try { bsvg = window.CreateDiamondImageTagSVG(bd.visual_gene, 34); } catch (e) { bsvg = ''; }
+        }
+        const rep = bd
+          ? `<span class="rk-rep" data-nm="${esc(bd.name)}">${bsvg}<span class="rk-rep-name">${esc(bd.name)}</span></span>`
+          : '<span class="muted">—</span>';
+        return `<tr>
+          <td class="rank-no">${i + 1}</td><td>${_rankAddr(r2.owner)}</td>
+          <td class="mono" style="text-align:right;font-weight:700">${r2.total}</td>
+          <td class="mono" style="text-align:right">${r2.cnt}</td>
+          <td class="mono" style="text-align:right">${r2.best}</td>
+          <td>${rep}</td></tr>`;
+      }).join('');
+    } else {
+      head = `<tr><th style="width:52px">${t('rank.col.rank')}</th><th style="width:48px"></th>
+        <th>${t('rank.hacdScore.col.name')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.score')}</th>
+        <th style="text-align:right">${t('rank.hacdScore.col.nat')}</th>
+        <th>${t('rank.hacdScore.col.owner')}</th></tr>`;
+      html = (d.rows || []).map((r2, i) => {
+        let svg = '';
+        if (r2.visual_gene) {
+          try { svg = window.CreateDiamondImageTagSVG(r2.visual_gene, 44); } catch (e) { svg = ''; }
+        }
+        if (!svg) svg = '<span class="rk-nosvg">◆</span>';
+        // 全库名次：与行号不同（行号只是本页顺序，名次是全库排名）
+        const nat = r2.rank != null ? `#${r2.rank}` : '—';
+        return `<tr>
+          <td class="rank-no">${i + 1}</td>
+          <td class="rk-thumb">${svg}</td>
+          <td class="mono">${esc(r2.name)}<span class="muted" style="font-size:11px;margin-left:6px">#${r2.number}</span></td>
+          <td class="mono" style="text-align:right;font-weight:700">${r2.score}</td>
+          <td class="mono muted" style="text-align:right;font-size:11.5px">${nat}</td>
+          <td>${_rankAddr(r2.owner)}</td></tr>`;
+      }).join('');
     }
     const stats = d.stats || {};
     body.innerHTML = seg
@@ -1762,7 +1799,7 @@ function renderRankPage(host) {
   };
 
   if (S.rankTab === 'lpEarned') { loadLpEarned(!!S.rankForce); S.rankForce = false; return; }
-  if (S.rankTab === 'hacdScore') { loadHacdScore(!!S.rankForce, S.rankHacdMode || 'owner'); S.rankForce = false; return; }
+  if (S.rankTab === 'hacdScore') { loadHacdScore(!!S.rankForce, S.rankHacdMode || 'diamonds'); S.rankForce = false; return; }
 
   (async () => {
     const r = await window.api.rankData({ node: S.cfg.node, contract: S.cfg.contract, indexer: S.cfg.indexer, force: !!S.rankForce });
@@ -6776,14 +6813,299 @@ function initSettings() {
   if (cc) cc.onclick = () => { const v = ($('#contract') && $('#contract').value || '').trim(); if (v) copyAndToast(v); };
 }
 
+// ===================== 钱包自更新（2026-12-22 v0.5.1）=====================
+//
+// 需求：「检测到 GitHub 有更新版本，提示是否下载更新。」
+//
+// 分工：
+//   · 主进程（app-update.js）负责网络、版本比较、下载、SHA-256 校验；
+//   · 渲染层只负责展示与用户决策，不碰文件、不碰网络。
+//
+// 三条通路：
+//   1. 启动 8 秒后主进程静默检查，有新版推 'appupdate:available' -> 弹窗询问
+//   2. 设置页「关于与更新」里手动检查 -> 内联展示状态
+//   3. 下载是流式的，进度走 'appupdate:progress'
+//
+// 为什么下载完不自动装：安装程序会替换正在运行的 exe（Windows 会拒绝），
+// 强制重启会让用户以为钱包崩了。改成「打开安装包」让用户自己走完向导，
+// 也顺便让用户看清装的是什么。
+
+const UPD = {
+  info: null,          // 最近一次 check 的结果
+  downloading: false,
+  downloadedPath: '',  // 已下载且校验通过的安装包
+  busy: false,
+  pct: 0,
+};
+
+/** 把字节数变成 123.4 MB。 */
+const updSize = (n) => {
+  const b = Number(n) || 0;
+  if (b >= 1024 * 1024 * 1024) return (b / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+  if (b >= 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(0) + ' KB';
+  return b + ' B';
+};
+
+/** 更新说明里只保留纯文本（Release body 是 markdown，这里不做渲染，避免注入）。 */
+function updNotesText(md) {
+  return String(md || '')
+    .replace(/\r/g, '')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\*\*/g, '')
+    .replace(/`/g, '')
+    .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** 设置页的状态文案重绘。 */
+function updRenderSettings() {
+  const cur = $('#updCurVer');
+  if (cur) cur.textContent = 'v' + String(S.ver || '—');
+  const st = $('#updStatus');
+  const dlBtn = $('#btnUpdDownload');
+  const inBtn = $('#btnUpdInstall');
+  if (!st) return;
+
+  st.className = 'muted';
+  if (UPD.downloading) {
+    st.textContent = t('upd.downloading', { pct: UPD.pct || 0 });
+    st.className = '';
+  } else if (UPD.downloadedPath) {
+    st.textContent = t('upd.dlDone');
+    st.className = 'upd-ok';
+  } else if (UPD.info && UPD.info.ok && UPD.info.hasUpdate) {
+    st.textContent = t('upd.newVerShort', { v: UPD.info.latest });
+    st.className = 'upd-ok';
+  } else if (UPD.info && UPD.info.ok) {
+    st.textContent = t('upd.upToDate');
+  } else if (UPD.info && UPD.info.ok === false) {
+    st.textContent = t('upd.checkFail', { e: UPD.info.error || UPD.info.reason || '—' });
+    st.className = 'upd-err';
+  } else {
+    st.textContent = t('upd.notChecked');
+  }
+
+  if (dlBtn) {
+    const show = !UPD.downloading && !UPD.downloadedPath &&
+      !!(UPD.info && UPD.info.ok && UPD.info.hasUpdate && UPD.info.assets && UPD.info.assets.primary);
+    dlBtn.hidden = !show;
+    dlBtn.textContent = t('upd.download');
+  }
+  if (inBtn) inBtn.hidden = !UPD.downloadedPath;
+}
+
+/** 进度条（设置页 + 弹窗各一套，统一更新）。 */
+function updSetProgress(pct, txt) {
+  UPD.pct = (pct == null ? 0 : pct);
+  const p1 = $('#updProgressBar'), w1 = $('#updProgressWrap'), t1 = $('#updProgressTxt');
+  const p2 = $('#updModalProgBar'), w2 = $('#updModalProgWrap'), t2 = $('#updModalProgTxt');
+  if (w1) w1.hidden = (pct == null);
+  if (w2) w2.hidden = (pct == null);
+  if (p1) p1.style.width = (pct == null ? 0 : pct) + '%';
+  if (p2) p2.style.width = (pct == null ? 0 : pct) + '%';
+  if (t1) { t1.hidden = (txt == null); t1.textContent = txt || ''; }
+  if (t2) { t2.hidden = (txt == null); t2.textContent = txt || ''; }
+}
+
+/** 检查更新（手动）。settingsOnly=true 时结果落在设置页，不弹窗。 */
+async function updCheck({ settingsOnly = false } = {}) {
+  if (UPD.busy) return;
+  UPD.busy = true;
+  const st = $('#updStatus');
+  if (st && settingsOnly) { st.textContent = t('upd.checking'); st.className = 'muted'; }
+  try {
+    const r = await window.api.checkAppUpdate({});
+    UPD.info = r;
+    updRenderSettings();
+    if (!r || !r.ok) {
+      log(t('upd.checkFail', { e: (r && (r.error || r.reason)) || '—' }), 'err');
+      return r;
+    }
+    if (r.hasUpdate) {
+      log(t('upd.newVer', { v: r.latest }), 'ok');
+      if (!settingsOnly) updShowModal(r);
+    } else {
+      log(t('upd.upToDate'), 'ok');
+    }
+    return r;
+  } catch (e) {
+    UPD.info = { ok: false, error: String(e && e.message || e) };
+    updRenderSettings();
+    log(t('upd.checkFail', { e: String(e && e.message || e) }), 'err');
+  } finally { UPD.busy = false; }
+}
+
+/** 弹出「发现新版本」对话框。 */
+function updShowModal(info) {
+  const m = $('#updModal'), body = $('#updModalBody');
+  if (!m || !body) return;
+  const a = (info.assets && info.assets.primary) || null;
+
+  body.innerHTML = `
+    <div class="upd-meta">
+      <span>${t('upd.current')} <b>v${info.current}</b></span>
+      <span>${t('upd.asset')} <b>v${info.latest}</b><span class="upd-tag">${a ? (a.kind === 'setup' ? 'Setup' : (a.kind || 'portable')) : ''}</span></span>
+      ${a && a.size ? `<span>${t('upd.size')} <b>${updSize(a.size)}</b></span>` : ''}
+      ${info.publishedAt ? `<span>${t('upd.published')} <b>${String(info.publishedAt).slice(0, 10)}</b></span>` : ''}
+    </div>
+    <div class="upd-notes" id="updNotesBox"></div>`;
+  const nb = body.querySelector('#updNotesBox');
+  const txt = updNotesText(info.notes);
+  nb.textContent = txt || t('upd.notes');
+
+  const go = $('#updGo'), later = $('#updLater');
+  if (UPD.downloadedPath) {
+    // 已经下好了 -> 按钮改成「打开安装包」
+    if (go) { go.disabled = false; go.textContent = t('upd.install'); go.className = 'primary'; go.onclick = updOpenInstaller; }
+    if (later) { later.textContent = t('upd.later'); later.onclick = updCloseModal; }
+  } else {
+    if (go) { go.disabled = false; go.textContent = t('upd.download'); go.className = 'primary'; go.onclick = updStartDownload; }
+    // 「稍后」= 跳过这个版本：记进配置，同一版本不再自动提示
+    if (later) { later.textContent = t('upd.skipThis'); later.onclick = updSkipVersion; }
+  }
+  updSetProgress(null, null);
+  m.hidden = false;
+}
+
+function updCloseModal() {
+  const m = $('#updModal');
+  if (m) m.hidden = true;
+}
+
+async function updSkipVersion() {
+  const v = UPD.info && UPD.info.latest;
+  if (v) {
+    try { await window.api.skipAppVersion(v); } catch (e) {}
+    log(t('upd.skipThis') + ' v' + v, '');
+  }
+  updCloseModal();
+}
+
+/** 开始下载（弹窗与设置页共用）。 */
+async function updStartDownload() {
+  if (UPD.downloading) return;
+  const info = UPD.info;
+  const a = info && info.assets && info.assets.primary;
+  if (!a) { log(t('upd.dlFail', { e: 'no asset' }), 'err'); return; }
+
+  UPD.downloading = true;
+  const go = $('#updGo');
+  if (go) { go.disabled = true; go.textContent = t('upd.checking'); }
+  updRenderSettings();
+  updSetProgress(0, t('upd.downloading', { pct: 0 }));
+
+  try {
+    const r = await window.api.downloadAppUpdate(a);
+    if (r && r.ok) {
+      UPD.downloadedPath = r.path;
+      log((r.reused ? t('upd.reused') : t('upd.dlDone')) + ' · ' + updSize(r.size), 'ok');
+      if (r.sha256) log(t('upd.verifyOk') + ' · ' + r.sha256.slice(0, 16) + '…', 'ok');
+      updSetProgress(100, t('upd.dlDone'));
+      const m = $('#updModal');
+      if (m && !m.hidden) updShowModal(UPD.info);   // 弹窗内按钮切成「打开安装包」
+      setTimeout(() => { if (!UPD.downloading) updSetProgress(null, null); }, 1200);
+    } else {
+      const why = (r && (r.error || r.reason)) || '—';
+      if (why === 'cancelled') log(t('upd.dlCancel'), '');
+      else log(t('upd.dlFail', { e: why }), 'err');
+      updSetProgress(null, null);
+      if (go) { go.disabled = false; go.textContent = t('upd.download'); }
+    }
+  } catch (e) {
+    log(t('upd.dlFail', { e: String(e && e.message || e) }), 'err');
+    updSetProgress(null, null);
+  } finally {
+    UPD.downloading = false;
+    if (!UPD.downloadedPath && go) go.disabled = false;
+    updRenderSettings();
+  }
+}
+
+/** 打开已下载的安装包。 */
+async function updOpenInstaller() {
+  const p = UPD.downloadedPath;
+  if (!p) return;
+  try {
+    const r = await window.api.installAppUpdate(p);
+    if (r && r.ok) { log(t('upd.installing'), 'ok'); updCloseModal(); }
+    else log(t('upd.openFail', { e: (r && r.error) || '—' }), 'err');
+  } catch (e) {
+    log(t('upd.openFail', { e: String(e && e.message || e) }), 'err');
+  }
+}
+
+/** 绑事件 + 监听主进程推送。只调一次。 */
+function initAppUpdate() {
+  const c1 = $('#btnCheckApp');
+  if (c1) c1.onclick = () => updCheck({ settingsOnly: true });
+  const d1 = $('#btnUpdDownload');
+  if (d1) d1.onclick = updStartDownload;
+  const i1 = $('#btnUpdInstall');
+  if (i1) i1.onclick = updOpenInstaller;
+  const r1 = $('#btnUpdRelease');
+  if (r1) r1.onclick = async () => { try { await window.api.openAppRelease(); } catch (e) {} };
+  const x1 = $('#updModalClose');
+  if (x1) x1.onclick = updCloseModal;
+
+  // 进度推送
+  if (window.api.onAppUpdateProgress) {
+    window.api.onAppUpdateProgress((p) => {
+      if (!p) return;
+      if (p.phase === 'downloading') {
+        const txt = t('upd.downloading', { pct: p.pct }) +
+          '  ' + updSize(p.got) + ' / ' + updSize(p.total);
+        updSetProgress(p.pct, txt);
+        const go = $('#updGo');
+        if (go) go.textContent = t('upd.checking');
+        updRenderSettings();
+      } else if (p.phase === 'cancelled') {
+        updSetProgress(null, null);
+      }
+    });
+  }
+  // 主进程的下载/校验日志（让用户看见进度之外发生了什么）
+  if (window.api.onAppUpdateLog) {
+    window.api.onAppUpdateLog((line) => { if (line) log(String(line).replace(/^\[app-update\]\s*/, ''), ''); });
+  }
+  // 启动时的静默检查结果：有新版才弹
+  if (window.api.onAppUpdateAvailable) {
+    window.api.onAppUpdateAvailable((info) => {
+      if (!info || !info.hasUpdate) return;
+      UPD.info = info;
+      updRenderSettings();
+      log(t('upd.newVer', { v: info.latest }), 'ok');
+      updShowModal(info);
+    });
+  }
+
+  // 读当前版本 + 已下载文件（可能有上次下好没装的）
+  (async () => {
+    try {
+      const inf = await window.api.appUpdateInfo();
+      if (inf && inf.currentVersion) {
+        const v = String(inf.currentVersion).replace(/^v/, '');
+        if (v !== String(S.ver || '')) S.ver = v;
+      }
+      if (inf && Array.isArray(inf.downloaded) && inf.downloaded.length) {
+        UPD.downloadedPath = inf.downloaded[0].path;
+      }
+    } catch (e) {}
+    updRenderSettings();
+  })();
+}
+
 // ===================== 启动 =====================
 // 顶栏版本号：以主进程 package.json 为准，避免 UI 写死版本与发布版本漂移（index.html
 // 里的静态文本仅作未加载时的兜底）。取不到就保留静态值，不影响启动。
 async function initAppVersion() {
   try {
     const v = await window.api.appVersion();
+    if (v) S.ver = String(v).replace(/^v/, '');
     const el = document.querySelector('.ver');
     if (v && el) el.textContent = 'v' + String(v).replace(/^v/, '');
+    updRenderSettings();   // 设置页「当前版本」跟着刷新
   } catch { /* 保留 index.html 的静态兜底版本 */ }
 }
 
@@ -6797,6 +7119,7 @@ async function initAppVersion() {
   applyI18nStatic();
   initPanelToggles();
   initSettings();        // 顶栏设置按钮 / 设置页内快捷入口（2026-12-17）
+  initAppUpdate();       // 钱包自更新：检查 GitHub 新版本、提示下载（2026-12-22）
   initNodeSwitch();      // 节点来源徽章 + 自动切换监听（2026-12-09）
   initTxModal();         // 交易详情弹窗关闭（2026-12-10）
   renderTabs();
