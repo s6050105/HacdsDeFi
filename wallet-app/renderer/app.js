@@ -68,6 +68,8 @@ const S = {
   otcTx: null,         // 最近一次构建的未签名交易体
   otcPreview: null,    // 翻译结果（{ header, actions[] }）
   ver: '',             // 客户端版本（主进程 app.getVersion()，自更新页/顶栏共用）
+  rankHacdPage: 0,     // 稀有钻榜当前页（0-based）
+  rankHacdLastMode: '',// 上次口径，用于切换口径时把页码归零
 };
 
 const ASSETS = {
@@ -1582,14 +1584,20 @@ function renderRankPage(host) {
         <td class="mono" style="text-align:right">${esc2(_rankDs(r.hacdsDue))}</td></tr>`).join('');
     } else if (tab === 'vol') {
       note.textContent = t('rank.vol.note');
-      rows.sort((a, b) => (b.hacVol || 0) - (a.hacVol || 0));
+      /* 只显示真做过兑换的地址（2026-12-22）。
+       * 地址池扩到全链 1779 个 HACD 持有人后，绝大多数地址没有 swap 记录，
+       * hacVol=0、swapCount=0 却也进了榜 —— 榜尾一串 0，看着像数据坏了。
+       * 判据用「成交额 > 0 或至少有 1 笔兑换」，两个都为零的直接不列。 */
+      const vv = rows.filter(r => (Number(r.hacVol) || 0) > 0 || (Number(r.swapCount) || 0) > 0);
+      vv.sort((a, b) => (b.hacVol || 0) - (a.hacVol || 0) || (b.swapCount || 0) - (a.swapCount || 0));
       head = `<tr><th>${t('rank.col.rank')}</th><th>${t('rank.col.addr')}</th>
         <th style="text-align:right">${t('rank.col.val')}</th>
         <th style="text-align:right">${t('rank.col.count')}</th></tr>`;
-      html = rows.map((r, i) => `<tr>
+      html = vv.map((r, i) => `<tr>
         <td class="rank-no">${i + 1}</td><td>${_rankAddr(r.addr)}</td>
         <td class="mono" style="text-align:right;font-weight:600">${esc2(_rankHac(r.hacVol * 1e8))} <span class="muted" style="font-weight:400">HAC</span></td>
         <td class="mono" style="text-align:right">${r.swapCount} ${esc2(t('rank.vol.deals'))}</td></tr>`).join('');
+      if (!html) html = `<tr><td colspan="4" class="muted">${esc(t('rank.empty'))}</td></tr>`;
     } else if (tab === 'lp') {
       note.textContent = t('rank.lp.note');
       const totalLp = Number(d.pool && d.pool.lpTotal) || 0;
@@ -1599,6 +1607,7 @@ function renderRankPage(host) {
         <th style="text-align:right">${t('rank.lp.pct')}</th>
         <th style="text-align:right">${t('rank.lp.pendHac')}</th>
         <th style="text-align:right">${t('rank.lp.pendDs')}</th></tr>`;
+      // 只列真有 LP 份额的地址（lpShare = 0 的地址跟这个榜无关）
       html = rows.filter(r => Number(r.lpShare) > 0).map((r, i) => {
         const pct = totalLp > 0 ? (Number(r.lpShare) / totalLp * 100) : 0;
         return `<tr>
@@ -1608,6 +1617,7 @@ function renderRankPage(host) {
           <td class="mono" style="text-align:right;color:var(--green)">${esc2(_rankHac(r.pendHac))} <span class="muted" style="font-weight:400">HAC</span></td>
           <td class="mono" style="text-align:right;color:var(--gold)">${esc2(_rankDs(r.pendDs))} <span class="muted" style="font-weight:400">hacds</span></td></tr>`;
       }).join('');
+      if (!html) html = `<tr><td colspan="6" class="muted">${esc(t('rank.empty'))}</td></tr>`;
     } else if (tab === 'hacd') {
       note.textContent = t('rank.hacd.note');
       const hdAll = rows.filter(r => (r.diamonds || 0) > 0).sort((a, b) => (b.diamonds || 0) - (a.diamonds || 0));
@@ -1711,9 +1721,19 @@ function renderRankPage(host) {
   };
 
   /* ---- 新榜：HACD 稀有钻（评分库）---- */
-  const loadHacdScore = async (force, mode) => {
+  /* 稀有钻榜（2026-12-22 加分页）
+   *   口径：diamonds = 按单颗钻石（分数门槛 ≥ MIN_SCORE，默认 20 分）
+   *         owner    = 按地址持有总分（不设门槛，聚合口径本身就不是单颗）
+   *   每页 100 条，服务端 LIMIT/OFFSET；翻页不重新建库。 */
+  const HACD_MIN_SCORE = 20;
+  const HACD_PAGE = 100;
+  const loadHacdScore = async (force, mode, page) => {
     const m = mode || S.rankHacdMode || 'diamonds';
     S.rankHacdMode = m;
+    // 换口径时页码归零；同口径翻页时保留
+    if (mode && mode !== S.rankHacdLastMode) { S.rankHacdPage = 0; S.rankHacdLastMode = mode; }
+    const pg = Math.max(0, Number(page != null ? page : (S.rankHacdPage || 0)) || 0);
+    S.rankHacdPage = pg;
     body.innerHTML = `<div class="muted">${t('rank.hacdScore.syncing')}</div>
       <div class="rank-progress"><div class="rank-progress-bar"></div></div>
       <div class="rank-progress-txt">${t('rank.hacdScore.progress')} 0%</div>`;
@@ -1724,7 +1744,12 @@ function renderRankPage(host) {
       if (bar) { bar.style.width = pct + '%'; const tx = body.querySelector('.rank-progress-txt'); if (tx) tx.textContent = `${t('rank.hacdScore.progress')} ${pct}% (${p.done}/${p.total})`; }
     }) : () => {};
     let r;
-    try { r = await _retrySync(() => window.api.rankHacdScore({ node: S.cfg.node, force: !!force, mode: m, limit: 100 })); }
+    try {
+      r = await _retrySync(() => window.api.rankHacdScore({
+        node: S.cfg.node, force: !!force, mode: m,
+        limit: HACD_PAGE, offset: pg * HACD_PAGE, minScore: HACD_MIN_SCORE,
+      }));
+    }
     catch (e) { off(); return fail(String(e)); }
     off();
     if (S.tab !== 'rank' || S.rankTab !== 'hacdScore') return;
@@ -1782,8 +1807,10 @@ function renderRankPage(host) {
         if (!svg) svg = '<span class="rk-nosvg">◆</span>';
         // 全库名次：与行号不同（行号只是本页顺序，名次是全库排名）
         const nat = r2.rank != null ? `#${r2.rank}` : '—';
+        // 行号用全局序号（跨页连续），不是每页从 1 数
+        const seq = (d.offset || 0) + i + 1;
         return `<tr>
-          <td class="rank-no">${i + 1}</td>
+          <td class="rank-no">${seq}</td>
           <td class="rk-thumb">${svg}</td>
           <td class="mono">${esc(r2.name)}<span class="muted" style="font-size:11px;margin-left:6px">#${r2.number}</span></td>
           <td class="mono" style="text-align:right;font-weight:700">${r2.score}</td>
@@ -1792,10 +1819,55 @@ function renderRankPage(host) {
       }).join('');
     }
     const stats = d.stats || {};
+    const total = d.total || 0;
+    const pages = Math.max(1, Math.ceil(total / HACD_PAGE));
+    const cur = pg + 1;
+
+    /* 分页条：首页/上一页/页码/下一页/末页。
+     * 页码只显示当前附近 5 个，避免 110 页把工具栏撑爆。 */
+    let pager = '';
+    if (m !== 'owner' && total > HACD_PAGE) {
+      const nums = [];
+      const win = 5;
+      let from = Math.max(1, cur - 2), to = Math.min(pages, from + win - 1);
+      from = Math.max(1, to - win + 1);
+      for (let i = from; i <= to; i++) nums.push(i);
+      const btn = (label, pageIdx, dis, on) =>
+        `<button class="rank-pg${on ? ' on' : ''}" data-pg="${pageIdx}"${dis ? ' disabled' : ''}>${label}</button>`;
+      pager = `<div class="rank-pager">
+        ${btn('«', 0, cur === 1, false)}
+        ${btn('‹', pg - 1, cur === 1, false)}
+        ${nums.map(n => btn(String(n), n - 1, false, n === cur)).join('')}
+        ${btn('›', pg + 1, cur === pages, false)}
+        ${btn('»', pages - 1, cur === pages, false)}
+        <span class="muted rank-pg-info">${esc(t('rank.pageInfo', { cur, pages, total, from: (d.offset || 0) + 1, to: Math.min((d.offset || 0) + HACD_PAGE, total) }))}</span>
+      </div>`;
+    }
+
+    const cover = (m === 'owner')
+      ? `${esc(t('rank.hacdScore.stats'))} ${stats.count || 0} ${esc(t('rank.hacdScore.diamonds'))}`
+      : esc(t('rank.hacdScore.minScore', { n: HACD_MIN_SCORE })) + ' · ' +
+        `${esc(t('rank.hacdScore.stats'))} ${stats.count || 0} ${esc(t('rank.hacdScore.diamonds'))}`;
+
     body.innerHTML = seg
       + (html ? `<table class="wtable rank-table">${head}${html}</table>` : `<div class="muted">${t('rank.empty')}</div>`)
-      + `<div class="muted" style="font-size:11.5px;margin-top:8px">${esc(t('rank.hacdScore.stats'))} ${stats.count || 0} ${esc(t('rank.hacdScore.diamonds'))}</div>`;
-    body.querySelectorAll('[data-hm]').forEach(b => { b.onclick = () => loadHacdScore(false, b.dataset.hm); });
+      + pager
+      + `<div class="muted" style="font-size:11.5px;margin-top:8px">${cover}</div>`;
+
+    body.querySelectorAll('[data-hm]').forEach(b => {
+      b.onclick = () => loadHacdScore(false, b.dataset.hm, 0);
+    });
+    body.querySelectorAll('[data-pg]').forEach(b => {
+      if (b.disabled) return;
+      b.onclick = () => {
+        const np = Number(b.dataset.pg);
+        if (np === pg) return;
+        loadHacdScore(false, m, np);
+        // 翻页后把表格滚回顶部，否则用户还停在上一页的底部位置
+        const tb = body.querySelector('.rank-table');
+        if (tb && tb.scrollIntoView) tb.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      };
+    });
   };
 
   if (S.rankTab === 'lpEarned') { loadLpEarned(!!S.rankForce); S.rankForce = false; return; }
