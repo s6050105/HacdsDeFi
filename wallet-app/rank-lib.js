@@ -620,10 +620,17 @@ class HacdScoreDb {
    *
    * visual_gene 用于前端生成 HIP-5 图样（CreateDiamondImageTagSVG）。
    */
-  topByScore(limit = 100) {
+  topByScore(limit = 100, offset = 0, minScore = 0) {
     const db = this.open();
     return db.prepare(`SELECT number,name,score,shapes,color,namelit,numlit,owner,visual_gene
-                       FROM hacd ORDER BY score DESC, number ASC LIMIT ?`).all(limit);
+                       FROM hacd WHERE score >= ? ORDER BY score DESC, number ASC
+                       LIMIT ? OFFSET ?`).all(minScore, limit, offset);
+  }
+  /** 满足分数门槛的钻石总数（分页要用）。 */
+  countByScore(minScore = 0) {
+    const db = this.open();
+    const r = db.prepare('SELECT COUNT(*) AS n FROM hacd WHERE score >= ?').get(minScore);
+    return (r && r.n) || 0;
   }
   topByOwner(limit = 100) {
     const db = this.open();
@@ -649,13 +656,15 @@ class HacdScoreDb {
     }
     return out;
   }
-  /** 全库名次（1-based）：返回 number -> rank。用于在榜单行里标「全库第 N」。 */
+  /** 全库名次（1-based）：返回 number -> rank。用于在榜单行里标「全库第 N」。
+   *  分页时整页只需一次批量查询即可（按 score/number 排序的序号就是名次）。 */
   ranksOf(numbers) {
     const db = this.open();
     const out = {};
     const st = db.prepare('SELECT COUNT(*) AS n FROM hacd WHERE score > ? OR (score = ? AND number < ?)');
+    const sel = db.prepare('SELECT score,number FROM hacd WHERE number = ?');
     for (const num of numbers || []) {
-      const row = db.prepare('SELECT score,number FROM hacd WHERE number = ?').get(num);
+      const row = sel.get(num);
       if (!row) continue;
       const c = st.get(row.score, row.score, row.number);
       out[num] = (c && c.n != null ? c.n : 0) + 1;
