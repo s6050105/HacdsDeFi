@@ -1666,6 +1666,45 @@ function renderRankPage(host) {
 
   const fail = (msg) => { body.innerHTML = `<div class="muted">${esc(t('rank.fail'))}${esc(msg || '')}</div>`; };
 
+  /* 建库必须本地节点（2026-12-22 用户要求）。
+   * 主进程会返回 needLocalNode=true，这里画一个明确的引导块，
+   * 而不是一句「加载失败」让用户不知道该怎么办。 */
+  const needLocalNode = (r) => {
+    const running = !!(r && r.state && r.state.enabled);
+    const reason = (r && r.reason) || '';
+    const title = t('rank.needLocal.title');
+    const desc = running
+      ? t('rank.needLocal.syncing', { h: (r && r.state && r.state.height) || '—' })
+      : t('rank.needLocal.desc');
+    body.innerHTML = `<div class="rank-needlocal">
+      <div class="rnl-title">${esc(title)}</div>
+      <div class="rnl-desc">${esc(desc)}</div>
+      <div class="rnl-actions">
+        ${running ? '' : `<button class="primary" id="rnlStart">${esc(t('rank.needLocal.start'))}</button>`}
+        <button class="ghost" id="rnlRefresh">${esc(t('rank.needLocal.refresh'))}</button>
+      </div>
+      <div class="rnl-note">${esc(t('rank.needLocal.note'))}</div>
+    </div>`;
+    const sb = body.querySelector('#rnlStart');
+    if (sb) sb.onclick = async () => {
+      sb.disabled = true;
+      sb.textContent = t('rank.needLocal.starting');
+      try {
+        await window.api.localNodeStart({ contract: S.cfg.contract, auto: true });
+        log(t('rank.needLocal.starting'), '');
+      } catch (e) { log(String(e && e.message || e), 'err'); }
+      // 起节点要时间，先回列表让用户自己点刷新
+      setTimeout(() => { if (S.tab === 'rank') renderPanels(); }, 1500);
+    };
+    const rb = body.querySelector('#rnlRefresh');
+    if (rb) rb.onclick = () => { if (S.tab === 'rank') renderPanels(); };
+  };
+  /** 统一处理 need-local-node，其余错误走 fail。返回 true 表示已处理。 */
+  const handleRankErr = (r) => {
+    if (r && r.needLocalNode) { needLocalNode(r); return true; }
+    return false;
+  };
+
   /* 建库中（syncing）时自动重试：避免并发点击卡在「同步中」 */
   const _retrySync = async (fn, ms = 2500, max = 120) => {
     for (let i = 0; i < max; i++) {
@@ -1693,6 +1732,7 @@ function renderRankPage(host) {
     off();
     if (S.tab !== 'rank' || S.rankTab !== 'lpEarned') return;
     if (!r || !r.ok) {
+      if (handleRankErr(r)) return;
       if (r && r.syncing) { body.innerHTML = `<div class="muted">${t('rank.lpEarned.syncing')}</div>`; return; }
       return fail((r && r.error) || '');
     }
@@ -1754,6 +1794,7 @@ function renderRankPage(host) {
     off();
     if (S.tab !== 'rank' || S.rankTab !== 'hacdScore') return;
     if (!r || !r.ok) {
+      if (handleRankErr(r)) return;
       if (r && r.syncing) { body.innerHTML = `<div class="muted">${t('rank.hacdScore.syncing')}</div>`; return; }
       return fail((r && r.error) || '');
     }
