@@ -1481,3 +1481,12 @@ svg.dvhip5 .st16{ fill:none; stroke:#F5E1DA; stroke-width:2; stroke-linecap:roun
 .rank-pg.on{ background:var(--blue-glow); color:var(--blue); border-color:var(--blue-dim); font-weight:700; }
 .rank-pg:disabled{ opacity:.35; cursor:default; }
 .rank-pg-info{ margin-left:auto; font-size:11.5px; }
+/* ---------- 排行榜：需要本地节点引导块（2026-12-22） ---------- */
+.rank-needlocal{
+  padding:24px 20px; border:1px dashed var(--border-lit); border-radius:10px;
+  background:var(--bg-elev); text-align:center;
+}
+.rnl-title{ font-size:15px; font-weight:650; color:var(--amber); margin-bottom:8px; }
+.rnl-desc{ font-size:13px; color:var(--text-dim); line-height:1.7; max-width:560px; margin:0 auto; }
+.rnl-actions{ display:flex; gap:10px; justify-content:center; margin-top:16px; }
+.rnl-note{ font-size:11.5px; color:var(--text-faint); margin-top:12px; }
