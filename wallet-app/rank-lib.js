@@ -509,11 +509,22 @@ class HacdScoreDb {
         color TEXT,
         namelit TEXT,
         numlit TEXT,
-        owner TEXT
+        owner TEXT,
+        visual_gene TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_score ON hacd(score DESC);
       CREATE INDEX IF NOT EXISTS idx_owner ON hacd(owner);
     `);
+    /* 老库迁移（2026-12-22）：v0.5.0 建的表没有 visual_gene。
+       榜单要显示 HIP-5 图样（CreateDiamondImageTagSVG 吃 visual_gene），
+       所以补一列；已有行留空，由 fillGenes() 只补上榜的那几百颗，
+       不必重扫 14 万颗。 */
+    try {
+      const cols = this.db.prepare('PRAGMA table_info(hacd)').all();
+      if (!cols.some((c) => c.name === 'visual_gene')) {
+        this.db.exec('ALTER TABLE hacd ADD COLUMN visual_gene TEXT');
+      }
+    } catch (e) { /* 加不上就退化为无图，不影响排序 */ }
     return this.db;
   }
   close() { if (this.db) { try { this.db.close(); } catch (e) {} this.db = null; } }
@@ -559,8 +570,8 @@ class HacdScoreDb {
     //    持有者（belong）需要 /query/diamond?number= 逐颗取 —— 只在需要时拉
     const total = latest - from + 1;
     let done = 0;
-    const ins = db.prepare(`INSERT OR REPLACE INTO hacd(number,name,score,shapes,color,namelit,numlit,owner)
-                            VALUES(?,?,?,?,?,?,?,?)`);
+    const ins = db.prepare(`INSERT OR REPLACE INTO hacd(number,name,score,shapes,color,namelit,numlit,owner,visual_gene)
+                            VALUES(?,?,?,?,?,?,?,?,?)`);
     // 并发拉详情（含 belong + visual_gene）—— 单颗 0.18ms，16 并发约 25s/14 万。
     // ⚠ 必须「每批一个事务」：node:sqlite 默认每条 INSERT 自动提交（含 fsync），
     //   14 万行逐条提交会跑几十分钟（实测 7 分钟还没到 1/10）。批量事务后 < 30 秒。
@@ -582,13 +593,14 @@ class HacdScoreDb {
           const r = DS.analyse(d.name, d.number, vg);
           return [Number(d.number), String(d.name), Number(r.score || 0),
             String(r.shapes || ''), String(r.styles_or_color || ''),
-            String(r.nameliteral || ''), String(r.numberliteral || ''), String(d.belong || '')];
+            String(r.nameliteral || ''), String(r.numberliteral || ''), String(d.belong || ''),
+            String(vg)];
         }
         return null;
       }));
       db.exec('BEGIN');
       try {
-        for (const row of rows) if (row) ins.run(row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7]);
+        for (const row of rows) if (row) ins.run(row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8]);
         db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch (x) {} throw e; }
     }
@@ -596,9 +608,22 @@ class HacdScoreDb {
     agent.destroy();
     return { ok: true, latest, added: total };
   }
+  /* ---- 榜单查询 ----
+   *
+   * 2026-12-22 起「单颗最高分」与「单颗排名」合并成一个口径：
+   *   一颗钻石同时有「分数」和「归属地址」，把这两个视角塞进一张表即可 ——
+   *   每行 = 一颗钻石（#序号 / 图样 / 名字 / 分数 / 持有者 / 全库名次），
+   *   用户既能看谁的分最高，也能点名字跳到该钻石所在的名次。
+   *   原来的两个 mode 其实查的是同一批行（hacd 表按 score 排），
+   *   只是「按 owner 聚合」和「按单颗」两种展示 —— 合并后按钻看，
+   *   地址信息作为一列，比拆两榜更直观。
+   *
+   * visual_gene 用于前端生成 HIP-5 图样（CreateDiamondImageTagSVG）。
+   */
   topByScore(limit = 100) {
     const db = this.open();
-    return db.prepare('SELECT number,name,score,shapes,color,namelit,numlit,owner FROM hacd ORDER BY score DESC, number ASC LIMIT ?').all(limit);
+    return db.prepare(`SELECT number,name,score,shapes,color,namelit,numlit,owner,visual_gene
+                       FROM hacd ORDER BY score DESC, number ASC LIMIT ?`).all(limit);
   }
   topByOwner(limit = 100) {
     const db = this.open();
@@ -606,11 +631,75 @@ class HacdScoreDb {
                        FROM hacd WHERE owner IS NOT NULL AND owner != '' GROUP BY owner
                        ORDER BY total DESC, cnt DESC LIMIT ?`).all(limit);
   }
-  topOwnersByBest(limit = 100) {
+  /** 某地址持有钻石里分数最高的那颗（用于「地址持有总分」榜展开显示代表作）。 */
+  bestDiamondOf(owner) {
     const db = this.open();
-    return db.prepare(`SELECT owner, MAX(score) AS best, COUNT(*) AS cnt, SUM(score) AS total
-                       FROM hacd WHERE owner IS NOT NULL AND owner != '' GROUP BY owner
-                       ORDER BY best DESC, total DESC LIMIT ?`).all(limit);
+    return db.prepare(`SELECT number,name,score,visual_gene FROM hacd
+                       WHERE owner = ? ORDER BY score DESC, number ASC LIMIT 1`).get(owner) || null;
+  }
+  /** 批量取若干地址的最高分钻石（一次查完，避免 N+1）。 */
+  bestDiamondsOf(owners, limit = 60) {
+    const db = this.open();
+    const out = {};
+    const st = db.prepare(`SELECT number,name,score,visual_gene FROM hacd
+                           WHERE owner = ? ORDER BY score DESC, number ASC LIMIT 1`);
+    for (const o of (owners || []).slice(0, limit)) {
+      const r = st.get(o);
+      if (r) out[o] = r;
+    }
+    return out;
+  }
+  /** 全库名次（1-based）：返回 number -> rank。用于在榜单行里标「全库第 N」。 */
+  ranksOf(numbers) {
+    const db = this.open();
+    const out = {};
+    const st = db.prepare('SELECT COUNT(*) AS n FROM hacd WHERE score > ? OR (score = ? AND number < ?)');
+    for (const num of numbers || []) {
+      const row = db.prepare('SELECT score,number FROM hacd WHERE number = ?').get(num);
+      if (!row) continue;
+      const c = st.get(row.score, row.score, row.number);
+      out[num] = (c && c.n != null ? c.n : 0) + 1;
+    }
+    return out;
+  }
+  /** 补拉某些编号缺失的 visual_gene（只补上榜的几百颗，不做全量重扫）。 */
+  async fillGenes(nodeBase, numbers, agent) {
+    const db = this.open();
+    const base = nodeBase.replace(/\/$/, '');
+    const need = [];
+    const chk = db.prepare("SELECT visual_gene FROM hacd WHERE number = ?");
+    for (const n of numbers || []) {
+      const r = chk.get(n);
+      if (r && !r.visual_gene) need.push(n);
+    }
+    if (!need.length) return { filled: 0 };
+    const ownAgent = agent || new http.Agent({ keepAlive: true, maxSockets: 8 });
+    const upd = db.prepare('UPDATE hacd SET visual_gene = ? WHERE number = ?');
+    let filled = 0;
+    const par = 8;
+    for (let i = 0; i < need.length; i += par) {
+      const batch = need.slice(i, i + par);
+      const rs = await Promise.all(batch.map(async (n) => {
+        const d = await httpGetJson(`${base}/query/diamond?number=${n}`, 8000, ownAgent).catch(() => null);
+        return (d && d.ret === 0 && d.visual_gene) ? [n, String(d.visual_gene)] : null;
+      }));
+      db.exec('BEGIN');
+      try {
+        for (const r of rs) if (r) { upd.run(r[1], r[0]); filled++; }
+        db.exec('COMMIT');
+      } catch (e) { try { db.exec('ROLLBACK'); } catch (x) {} }
+    }
+    if (!agent) ownAgent.destroy();
+    return { filled, needed: need.length };
+  }
+  /** 全部持有人地址（去重）。排行榜当「候选地址池」用 —— 比索引器的
+   *  几十个地址全得多（实测全链 1778 个持有人 vs 索引器 16 个）。
+   *  注意：owner 是建库时的快照，钻石可能已转手，所以命中后**必须**
+   *  再用节点 /query/balance 的钻石数复核，不能直接采信。 */
+  allOwners() {
+    const db = this.open();
+    return db.prepare(`SELECT owner, COUNT(*) AS cnt FROM hacd
+                       WHERE owner IS NOT NULL AND owner != '' GROUP BY owner`).all();
   }
   stats() {
     const db = this.open();
