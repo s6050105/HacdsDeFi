@@ -15,11 +15,13 @@ const hacd = require('./hacd-transfer.js');
 const { HacdsIndexer } = require('./indexer');
 const { LocalNodeManager } = require('./localnode');
 const { NodeUpdater } = require('./updatecheck');
+const { AppUpdater } = require('./app-update');
 const { TxHistory } = require('./txhistory');
 const rankLib = require('./rank-lib');
 
 let win = null;
 let nodeUpdater = null;
+let appUpdater = null;
 
 // ---- 本地全节点管理器（2026-12-09）----
 //
@@ -732,6 +734,83 @@ handle('localnode:checkUpdate', async () => {
   const u = ensureUpdater();
   const r = await u.check({ minIntervalMs: 0 });   // 手动检查，忽略节流
   return { result: r, info: u.info() };
+});
+
+// ---- 钱包客户端自更新（2026-12-22 v0.5.1）----
+//
+// 与上面的全节点更新是两件事：
+//   · 全节点：静默下载、下次启动替换（用户无需介入）
+//   · 客户端：**必须用户确认**才下载，下载完由用户点「安装」
+// 版本来源是 GitHub Release 的 tag，资产用 GitHub 给的 digest 做 SHA256 校验。
+function ensureAppUpdater() {
+  if (appUpdater) return appUpdater;
+  appUpdater = new AppUpdater({
+    currentVersion: app.getVersion(),
+    stateDir: app.getPath('userData'),
+    platform: process.platform,
+    arch: process.arch,
+    log: (line) => { try { win && win.webContents.send('appupdate:log', line); } catch (e) {} },
+    onProgress: (p) => { try { win && win.webContents.send('appupdate:progress', p); } catch (e) {} },
+  });
+  return appUpdater;
+}
+
+handle('appupdate:check', async (_e, opts) => {
+  try {
+    const o = opts || {};
+    return await ensureAppUpdater().check({ minIntervalMs: 0, force: true, ...o });
+  } catch (e) { return { ok: false, reason: 'exception', error: String(e && e.message || e) }; }
+});
+
+/** 启动时的静默检查：只比对版本，不下载；失败完全静默。 */
+handle('appupdate:checkQuiet', async () => {
+  try {
+    return await ensureAppUpdater().check({ minIntervalMs: 12 * 3600 * 1000 });
+  } catch (e) { return { ok: false, reason: 'exception', error: String(e && e.message || e) }; }
+});
+
+handle('appupdate:info', () => ensureAppUpdater().info());
+
+handle('appupdate:download', async (_e, { asset }) => {
+  try {
+    const r = await ensureAppUpdater().download(asset);
+    return r;
+  } catch (e) { return { ok: false, reason: 'exception', error: String(e && e.message || e) }; }
+});
+
+handle('appupdate:cancel', () => ensureAppUpdater().cancel());
+
+/** 记住「稍后」：同一版本不再自动提示，直到出现更新版本。 */
+handle('appupdate:skip', (_e, { version }) => ensureAppUpdater().skip(version));
+
+/** 用系统默认程序打开下载好的安装包（Windows 走安装向导，macOS 挂载 dmg）。 */
+handle('appupdate:install', async (_e, { filePath }) => {
+  try {
+    const p = String(filePath || '');
+    if (!p) return { ok: false, error: '缺少文件路径' };
+    // 只允许打开自己下载目录里的文件，防止渲染层被控后借 shell 打开任意路径
+    const dir = ensureAppUpdater().downloadDir;
+    const abs = path.resolve(p);
+    if (!abs.startsWith(path.resolve(dir) + path.sep)) {
+      return { ok: false, error: '不允许的路径' };
+    }
+    if (!fs.existsSync(abs)) return { ok: false, error: '文件不存在' };
+    const { shell } = require('electron');
+    const err = await shell.openPath(abs);
+    if (err) return { ok: false, error: err };
+    return { ok: true };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+
+/** 打开 Release 网页（国内可能打不开，UI 里作为兜底入口）。 */
+handle('appupdate:openRelease', async () => {
+  try {
+    const info = ensureAppUpdater().info();
+    const url = (info.latest && info.latest.htmlUrl) || 'https://github.com/s6050105/HacdsDeFi/releases';
+    const { shell } = require('electron');
+    await shell.openExternal(url);
+    return { ok: true, url };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 });
 
 // ---- 本地全节点 IPC（2026-12-09）----
@@ -2049,17 +2128,81 @@ handle('rank:data', async (_e, { node, contract, indexer, force }) => {
     for (const s of snap) {
       if (s && s.address) touch(s.address);
     }
+    /* 候选地址池扩容（2026-12-22 修「HACD 持仓榜只有 7 个地址」）。
+     *
+     * 原来的池子只有索引器 /txlist 的 actor（合约相关流水）。
+     * 实测：19060 条索引里 14963 条是 rent、3913 条是 hac-send，
+     * 真正带 actor 的合约流水只有 184 条、16 个地址 ——
+     * 在这 16 个地址里筛「持有 HACD / 持有 hacds」，自然只剩个位数。
+     *
+     * 而全链 HACD 持有人实际有 1778 个（HACD 评分库里有确切名单）。
+     * 所以把评分库的 owner 全集并进候选池，再逐个查节点余额复核：
+     *   · 库里的 owner 是建库快照，钻石可能已转手 → 不信库，只信节点
+     *   · 查 1779 个地址实测 331ms（12 并发），完全可接受
+     *   · 只有「节点确认有 HACD / 有 hacds / 有 LP / 有借贷 / 有交易」的才进榜，
+     *     零持仓地址不进榜（否则榜尾全是 0，没有意义）
+     */
+    try {
+      const dbx = new rankLib.HacdScoreDb(path.join(app.getPath('userData'), 'rank-hacd.db'));
+      for (const o of dbx.allOwners()) {
+        if (o && o.owner) touch(o.owner);
+      }
+      dbx.close();
+    } catch (e) { console.warn('[rank] 候选地址池扩容失败（不影响其它榜）:', e.message); }
+
     const addrs = [...actors.keys()];
 
-    // ---- 逐地址查持仓 + 合约内配额 + LP 份额（串行：sandbox 有每 IP 并发上限）----
-    const rows = [];
+    /* ---- 两阶段查持仓（2026-12-22 重写）----
+     *
+     * 原实现是「每个地址串行 4 次 sandbox 调用」。地址池只有 16 个时没问题，
+     * 扩到 1779 个后就是 7000+ 次串行请求（sandbox 并发上限只有 2），
+     * 一次刷新要几十秒 —— 用户会以为卡死。
+     *
+     * 现在分两阶段：
+     *   A. /query/balance 并发拉（不受 sandbox 限流，实测 1779 个 331ms）
+     *      → 拿到链上 HACD 颗数、链上 hacds
+     *   B. 只对「A 里有持仓」+「有交易记录」+「有借贷」的地址查 sandbox
+     *      → balance_ds（合约配额）、lp_share_of、待领奖励
+     *      lp_pending_* 只在真有 LP 份额时才查（多两个请求没必要）
+     *
+     * 这样既覆盖全链持有人，又把 sandbox 调用压到几十次。
+     */
+    const BAL_PAR = 12;
+    const balMap = new Map();
+    for (let i = 0; i < addrs.length; i += BAL_PAR) {
+      const batch = addrs.slice(i, i + BAL_PAR);
+      const rs = await Promise.all(batch.map(async (a) => [a, await _rankQueryBalance(base, a)]));
+      for (const [a, bal] of rs) if (bal) balMap.set(a, bal);
+    }
+
+    // 需要查 sandbox 的地址：有链上持仓的 + 有交易/借贷记录的（可能有合约内配额）
+    const needSandbox = new Set();
+    for (const [a, bal] of balMap) {
+      if (bal.diamonds > 0) needSandbox.add(a);
+      try { if (BigInt(bal.hacdsOnchain || '0') > 0n) needSandbox.add(a); } catch (e) {}
+    }
     for (const a of addrs) {
-      const bal = await _rankQueryBalance(base, a);
-      if (!bal) continue;
+      const st = actors.get(a);
+      if (st && st.txCount > 0) needSandbox.add(a);
+    }
+
+    /* 合约自身地址不进个人榜（2026-12-22）。
+     * 池子持有全链绝大部分 hacds（实测 5.96e15），排进去会把所有人的名次
+     * 挤到 2 名以后，用户看到「第 1 名是合约自己」只会觉得数据不对。 */
+    needSandbox.delete(contract);
+
+    const rows = [];
+    for (const a of needSandbox) {
+      const bal = balMap.get(a) || { hacdsOnchain: '0', diamonds: 0, hac: '0:0' };
       const due = await _rankSandbox(base, contract, 'balance_ds', `${a}:address`);
       const lpShare = await _rankSandbox(base, contract, 'lp_share_of', `${a}:address`);
-      const pendHac = await _rankSandbox(base, contract, 'lp_pending_hac', `${a}:address`);
-      const pendDs = await _rankSandbox(base, contract, 'lp_pending_ds', `${a}:address`);
+      let pendHac = '0', pendDs = '0';
+      let hasLp = false;
+      try { hasLp = BigInt(lpShare || '0') > 0n; } catch (e) {}
+      if (hasLp) {
+        pendHac = (await _rankSandbox(base, contract, 'lp_pending_hac', `${a}:address`)) || '0';
+        pendDs = (await _rankSandbox(base, contract, 'lp_pending_ds', `${a}:address`)) || '0';
+      }
       const st = actors.get(a);
       let total = '0';
       try { total = (BigInt(bal.hacdsOnchain || '0') + BigInt(due || '0')).toString(); } catch (e) {}
@@ -2069,8 +2212,8 @@ handle('rank:data', async (_e, { node, contract, indexer, force }) => {
         hacdsDue: due || '0',
         hacdsTotal: total,
         lpShare: lpShare || '0',
-        pendHac: pendHac || '0',
-        pendDs: pendDs || '0',
+        pendHac,
+        pendDs,
         diamonds: bal.diamonds,
         hac: bal.hac,
         hacVol: st ? st.hacVol : 0,
@@ -2174,12 +2317,43 @@ handle('rank:hacdScore', async (_e, { node, force, mode, limit }) => {
       } finally { _rankHacdSyncing = false; }
     }
     const n = Math.min(200, Math.max(10, Number(limit) || 100));
-    const m = mode || 'owner';
-    let rows;
-    if (m === 'score') rows = db.topByScore(n);
-    else if (m === 'best') rows = db.topOwnersByBest(n);
-    else rows = db.topByOwner(n);
-    const stats = db.stats();
+    /* 口径（2026-12-22 合并）：
+     *   diamonds —— 按单颗钻石排（原「单颗最高分」+「单颗排名」合一）：
+     *                每行一颗钻，带 HIP-5 图样 / 名字 / 分数 / 持有者 / 全库名次
+     *   owner    —— 按地址持有总分
+     * 前端只保留这两个按钮；旧的 mode=best/score 一律落到 diamonds，保证老调用不炸。 */
+    const m = (mode === 'owner') ? 'owner' : 'diamonds';
+    let rows, stats = db.stats();
+    if (m === 'owner') {
+      rows = db.topByOwner(n);
+      // 每个地址补一张「最高分钻」的图样，让聚合榜也有视觉锚点。
+      // 老库那些钻的 visual_gene 还是空的 → 顺手补拉（只补这一页的几十颗）。
+      try {
+        const bests = db.bestDiamondsOf(rows.map((r) => r.owner), n);
+        const miss = Object.values(bests).filter((b) => b && !b.visual_gene).map((b) => b.number);
+        if (miss.length) {
+          try { await db.fillGenes(base, miss); } catch (e) {}
+          const again = db.bestDiamondsOf(rows.map((r) => r.owner), n);
+          for (const k of Object.keys(again)) if (again[k]) bests[k] = again[k];
+        }
+        rows = rows.map((r) => ({ ...r, bestDiamond: bests[r.owner] || null }));
+      } catch (e) { console.warn('[rank] 代表作补齐失败：', e.message); }
+    } else {
+      rows = db.topByScore(n);
+      // 老库（v0.5.0 建的）没有 visual_gene —— 只补上榜这些编号，不重扫全库
+      try {
+        const r = await db.fillGenes(base, rows.map((x) => x.number));
+        if (r && r.filled) {
+          console.log('[rank] 补拉 HIP-5 基因 ' + r.filled + '/' + r.needed + ' 颗');
+          rows = db.topByScore(n);   // 重新取，带上刚补的 visual_gene
+        }
+      } catch (e) { console.warn('[rank] 补拉基因失败：', e.message); }
+      // 全库名次（1-based）
+      try {
+        const rk = db.ranksOf(rows.map((x) => x.number));
+        rows = rows.map((x) => ({ ...x, rank: rk[x.number] || null }));
+      } catch (e) {}
+    }
     db.close();
     return { ok: true, data: { at: Date.now(), mode: m, stats, rows } };
   } catch (e) { return { ok: false, error: String(e) }; }
@@ -2410,6 +2584,27 @@ app.whenReady().then(() => {
   setTimeout(() => {
     ensureUpdater().check().catch((e) => console.warn('[update] 检查失败:', e.message));
   }, 5000);
+
+  /* ②-b 检查钱包客户端自身是否有新版（2026-12-22 v0.5.1）
+   *
+   * 与节点更新分开：这个**只比对版本，不自动下载**。
+   * 有新版就推给渲染层，由 UI 弹「发现新版本」让用户决定是否下载 ——
+   * 客户端升级会重装程序，不能像节点那样静默替换。
+   * 失败完全静默（更新是增强，不是依赖）。
+   * 12 小时节流；用户点过「稍后」的版本不重复提示。 */
+  setTimeout(async () => {
+    try {
+      const r = await ensureAppUpdater().check({ minIntervalMs: 12 * 3600 * 1000 });
+      if (!r || !r.ok) return;
+      if (r.skipped) return;
+      if (!r.hasUpdate) return;
+      if (r.skippedVersion && r.skippedVersion === r.latest) return;
+      try { win && win.webContents.send('appupdate:available', r); } catch (e) {}
+      console.log('[app-update] 发现新版本 ' + r.latest + '（当前 ' + r.current + '）');
+    } catch (e) {
+      console.warn('[app-update] 启动检查失败（不影响使用）:', e && e.message);
+    }
+  }, 8000);
 
   /* ③ 自动启动本地节点（2026-12-09）
    *
