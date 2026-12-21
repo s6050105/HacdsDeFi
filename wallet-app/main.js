@@ -16,6 +16,7 @@ const { HacdsIndexer } = require('./indexer');
 const { LocalNodeManager } = require('./localnode');
 const { NodeUpdater } = require('./updatecheck');
 const { TxHistory } = require('./txhistory');
+const rankLib = require('./rank-lib');
 
 let win = null;
 let nodeUpdater = null;
@@ -2096,6 +2097,91 @@ handle('rank:data', async (_e, { node, contract, indexer, force }) => {
     };
     _rankCache = { at: Date.now(), key: cacheKey, data };
     return { ok: true, data };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+// ---- 排行榜扩展：LP 累计已领取（事件重放）+ HACD 评分库（v0.5.0）----
+//
+// 两个榜都需要「遍历全节点建库」，建库产物落在 userData：
+//   userData/rank-lp.json   LP 重放快照（含 lastHeight，增量续跑）
+//   userData/rank-hacd.db   HACD 评分 SQLite 库
+// 首次调用会全量建库（LP 约 50s / HACD 约 25s，本地实测），之后增量。
+let _rankLpSyncing = false;
+let _rankHacdSyncing = false;
+
+handle('rank:lpEarned', async (_e, { node, contract, force }) => {
+  try {
+    const base = (node || NODE_DEFAULT).replace(/\/$/, '');
+    const ud = app.getPath('userData');
+    // 已建好且未强制 → 若快照落后 head 太多（>3 块）则增量续跑，否则直接读快照
+    const snap = rankLib.loadLpSnap(ud);
+    if (!force && snap && snap.lastHeight) {
+      let behind = 0;
+      try {
+        const h = await httpGetJson(`${base}/query/latest`, 5000);
+        if (h && h.height) behind = Number(h.height) - Number(snap.lastHeight);
+      } catch (e) {}
+      if (behind <= 3) {
+        const st = new rankLib.LpReplay(snap);
+        return { ok: true, data: {
+          at: Date.now(), lastHeight: st.lastHeight,
+          rows: rankLib.lpEarnedRows(st),
+          pool: { poolHac: st.poolHac.toString(), poolDs: st.poolDs.toString(), lpTotal: st.lptTot.toString() },
+        }, cached: true };
+      }
+      // 落后 → 走下面的增量 sync（lastHeight+1 起）
+    }
+    if (_rankLpSyncing) return { ok: false, error: 'syncing', syncing: true };
+    _rankLpSyncing = true;
+    try {
+      const r = await rankLib.syncLpReplay(base, contract, ud, (p) => {
+        try { if (win && !win.isDestroyed()) win.webContents.send('rank:progress', { kind: 'lp', ...p }); } catch (e) {}
+      });
+      if (!r.ok) return r;
+      const st = r.state;
+      return { ok: true, data: {
+        at: Date.now(), lastHeight: st.lastHeight,
+        rows: rankLib.lpEarnedRows(st),
+        pool: { poolHac: st.poolHac.toString(), poolDs: st.poolDs.toString(), lpTotal: st.lptTot.toString() },
+        added: r.added, errors: r.errors,
+      } };
+    } finally { _rankLpSyncing = false; }
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+handle('rank:hacdScore', async (_e, { node, force, mode, limit }) => {
+  try {
+    const base = (node || NODE_DEFAULT).replace(/\/$/, '');
+    const ud = app.getPath('userData');
+    const db = new rankLib.HacdScoreDb(path.join(ud, 'rank-hacd.db'));
+    let needSync = true;
+    if (!force) {
+      // 已建库且编号追上最新 → 不重扫
+      try {
+        const first = await httpGetJson(`${base}/query/diamond/views?limit=1&desc=true`, 6000);
+        const latest = first && first.latest_number ? Number(first.latest_number) : 0;
+        if (latest && db.lastNumber() >= latest) needSync = false;
+      } catch (e) {}
+    }
+    if (needSync) {
+      if (_rankHacdSyncing) return { ok: false, error: 'syncing', syncing: true };
+      _rankHacdSyncing = true;
+      try {
+        const r = await db.sync(base, (p) => {
+          try { if (win && !win.isDestroyed()) win.webContents.send('rank:progress', { kind: 'hacd', ...p }); } catch (e) {}
+        });
+        if (!r.ok) { db.close(); return r; }
+      } finally { _rankHacdSyncing = false; }
+    }
+    const n = Math.min(200, Math.max(10, Number(limit) || 100));
+    const m = mode || 'owner';
+    let rows;
+    if (m === 'score') rows = db.topByScore(n);
+    else if (m === 'best') rows = db.topOwnersByBest(n);
+    else rows = db.topByOwner(n);
+    const stats = db.stats();
+    db.close();
+    return { ok: true, data: { at: Date.now(), mode: m, stats, rows } };
   } catch (e) { return { ok: false, error: String(e) }; }
 });
 
