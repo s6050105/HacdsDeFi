@@ -45,6 +45,10 @@ contextBridge.exposeInMainWorld('api', {
   txSync: (req) => ipcRenderer.invoke('txhistory:sync', req),
   // 排行榜聚合数据（2026-12-22 v0.4.9）
   rankData: (req) => ipcRenderer.invoke('rank:data', req),
+  // 排行榜扩展（v0.5.0）：LP 累计已领取（事件重放）+ HACD 评分库
+  rankLpEarned: (req) => ipcRenderer.invoke('rank:lpEarned', req),
+  rankHacdScore: (req) => ipcRenderer.invoke('rank:hacdScore', req),
+  onRankProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('rank:progress', h); return () => ipcRenderer.removeListener('rank:progress', h); },
   // 清算模块（D51）
   liqSync: (req) => ipcRenderer.invoke('liq:sync', req),
   liqSnapshot: (req) => ipcRenderer.invoke('liq:snapshot', req),
