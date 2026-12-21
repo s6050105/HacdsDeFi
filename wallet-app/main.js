@@ -1926,6 +1926,179 @@ handle('txhistory:sync', async (_e, { node, address, contract, window, scope, da
   } catch (e) { return { ok: false, error: String(e) }; }
 });
 
+// ---- 排行榜数据（2026-12-22 v0.4.9）----
+//
+// 一次调用聚合 6 个榜：hacds 持仓 / AMM 交易量 / AMM 流动性（含待领奖励）/
+// HACD 持仓 / 借贷活跃 / 活跃度（交易笔数）。全部走现有只读接口，不新增后端：
+//   ① 地址来源：索引器 /txlist（按合约相关 kind 拉，避免被 rent / 普通转账淹没）
+//      + /snapshot（借贷台账）
+//   ② 持仓：节点 /query/balance（链上 hacds / HACD）+ sandboxcall balance_ds（合约内配额）
+//   ③ LP：sandboxcall lp_share_of / lp_pending_hac / lp_pending_ds
+//   ④ 交易量：/txlist 的 swap-buy / swap-sell 按 actor 累加 HAC 成交额
+// 结果缓存 60 秒（索引器 + 节点都要查，别每次切页都重算）。
+let _rankCache = { at: 0, key: '', data: null };
+const RANK_TTL = 60 * 1000;
+
+// 合约相关的 kind（不含 rent / hac-send 这类全网噪音）
+const RANK_KINDS = [
+  'swap-buy', 'swap-sell', 'swap',
+  'lp-add', 'lp-remove', 'lp-claim',
+  'hacd-in', 'hacd-out', 'hacd-recv', 'hacd-send',
+  'ds-in', 'ds-out', 'hac-in', 'hac-out',
+  'stake', 'unstake', 'claim', 'loan', 'repay', 'contract-call',
+].join(',');
+
+async function _rankIndexerBases() {
+  const cfg = loadCfg() || {};
+  const list = ['http://127.0.0.1:8124'];
+  if (cfg.indexer) list.push(String(cfg.indexer).replace(/\/+$/, ''));
+  return [...new Set(list)];
+}
+
+async function _rankFetchTx() {
+  // 逐个候选索引器试：先 /health 探活（本地索引器有 txindex 字段），再拉合约相关流水
+  for (const b of await _rankIndexerBases()) {
+    try {
+      let ok = false;
+      try {
+        const h = await httpGetJson(b + '/health', 1500);
+        ok = !!(h && h.txindex);
+      } catch (e) {
+        ok = true;   // 远程（Cloudflare Worker）没有 /health，直接试 txlist
+      }
+      if (!ok) continue;
+      const d = await httpGetJsonRetry(`${b}/txlist?limit=1000&kind=${encodeURIComponent(RANK_KINDS)}`, 8000);
+      if (d && d.ret === 0 && Array.isArray(d.list)) return d.list;
+    } catch (e) { /* try next */ }
+  }
+  return [];
+}
+
+async function _rankSnapshot() {
+  for (const b of await _rankIndexerBases()) {
+    try {
+      const d = await httpGetJsonRetry(b + '/snapshot', 6000);
+      if (d && d.ret === 0 && Array.isArray(d.list)) return d.list;
+    } catch (e) { /* try next */ }
+  }
+  return [];
+}
+
+async function _rankQueryBalance(base, addr) {
+  try {
+    const d = await httpGetJsonRetry(`${base}/query/balance?address=${addr}&diamonds=true&assets=true`, 8000);
+    const b = (d && d.list && d.list[0]) || {};
+    let hacdsOnchain = '0';
+    for (const a of (b.assets || [])) {
+      if (String(a.serial) === '4000') { hacdsOnchain = String(a.amount || '0'); break; }
+    }
+    return {
+      hac: b.hacash || '0:0',
+      diamonds: ((b.diamonds || '').match(/.{6}/g) || []).length,
+      hacdsOnchain,
+    };
+  } catch (e) { return null; }
+}
+
+async function _rankSandbox(base, contract, fn, params) {
+  try {
+    const q = `contract=${contract}&function=${fn}&caller=${contract}` + (params ? `&params=${encodeURIComponent(params)}` : '');
+    const d = await sandboxGet(`${base}/query/contract/sandboxcall?${q}`);
+    return (d && d.ret === 0) ? String(d.ret_val == null ? '0' : d.ret_val) : null;
+  } catch (e) { return null; }
+}
+
+handle('rank:data', async (_e, { node, contract, indexer, force }) => {
+  try {
+    const base = (node || NODE_DEFAULT).replace(/\/$/, '');
+    const cacheKey = `${base}|${contract}`;
+    if (!force && _rankCache.data && _rankCache.key === cacheKey &&
+        (Date.now() - _rankCache.at) < RANK_TTL) {
+      return { ok: true, data: _rankCache.data, cached: true };
+    }
+
+    const [txs, snap] = await Promise.all([_rankFetchTx(), _rankSnapshot()]);
+
+    // ---- 汇总地址与交易量 ----
+    // 索引器返回的是 snake_case（amount_out / is_zhu），这里统一归一化
+    const actors = new Map();   // addr -> { addr, hacVol, dsVol, swapCount, txCount }
+    const touch = (addr) => {
+      if (!addr) return null;
+      let x = actors.get(addr);
+      if (!x) { x = { addr, hacVol: 0, dsVol: 0, swapCount: 0, txCount: 0 }; actors.set(addr, x); }
+      return x;
+    };
+    for (const t of txs) {
+      const a = touch(t.actor);
+      if (!a) continue;
+      a.txCount++;
+      const kind = String(t.kind || '');
+      if (kind === 'swap-buy' || kind === 'swap-sell' || kind === 'swap') {
+        a.swapCount++;
+        const amt = Number(t.amount || 0);
+        const out = Number(t.amount_out || 0);
+        const isZhu = Number(t.is_zhu) === 1;
+        // 成交额统一折成 HAC 侧：买 → 投入 HAC；卖 → 产出的 HAC
+        if (t.unit === 'HAC') a.hacVol += (isZhu ? amt / 1e8 : amt);
+        if (t.unit_out === 'HAC') a.hacVol += (isZhu ? out / 1e8 : out);
+        if (t.unit === 'hacds') a.dsVol += amt;
+        if (t.unit_out === 'hacds') a.dsVol += out;
+      }
+    }
+    for (const s of snap) {
+      if (s && s.address) touch(s.address);
+    }
+    const addrs = [...actors.keys()];
+
+    // ---- 逐地址查持仓 + 合约内配额 + LP 份额（串行：sandbox 有每 IP 并发上限）----
+    const rows = [];
+    for (const a of addrs) {
+      const bal = await _rankQueryBalance(base, a);
+      if (!bal) continue;
+      const due = await _rankSandbox(base, contract, 'balance_ds', `${a}:address`);
+      const lpShare = await _rankSandbox(base, contract, 'lp_share_of', `${a}:address`);
+      const pendHac = await _rankSandbox(base, contract, 'lp_pending_hac', `${a}:address`);
+      const pendDs = await _rankSandbox(base, contract, 'lp_pending_ds', `${a}:address`);
+      const st = actors.get(a);
+      let total = '0';
+      try { total = (BigInt(bal.hacdsOnchain || '0') + BigInt(due || '0')).toString(); } catch (e) {}
+      rows.push({
+        addr: a,
+        hacdsOnchain: bal.hacdsOnchain,
+        hacdsDue: due || '0',
+        hacdsTotal: total,
+        lpShare: lpShare || '0',
+        pendHac: pendHac || '0',
+        pendDs: pendDs || '0',
+        diamonds: bal.diamonds,
+        hac: bal.hac,
+        hacVol: st ? st.hacVol : 0,
+        dsVol: st ? st.dsVol : 0,
+        swapCount: st ? st.swapCount : 0,
+        txCount: st ? st.txCount : 0,
+      });
+    }
+
+    // 合约池状态（用于 LP 占比与奖励展示）
+    const ammHac = await _rankSandbox(base, contract, 'amm_reserves', null);
+    const ammDs = await _rankSandbox(base, contract, 'amm_reserve_ds', null);
+    const lpTotal = await _rankSandbox(base, contract, 'lp_total', null);
+
+    const data = {
+      at: Date.now(),
+      pool: { poolHac: ammHac || '0', poolDs: ammDs || '0', lpTotal: lpTotal || '0' },
+      rows,
+      // 借贷榜（来自 /snapshot）
+      loans: snap.filter(x => x && x.address && (x.debt > 0 || x.coll > 0)).map(x => ({
+        addr: x.address, debt: String(x.debt || 0), coll: String(x.coll || 0),
+        health: x.health, healthPct: x.healthPct, liquidatable: !!x.liquidatable,
+      })),
+    };
+    _rankCache = { at: Date.now(), key: cacheKey, data };
+    return { ok: true, data };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
 // ---- 协议状态总览（D19）----
 handle('protocol:overview', async (_e, { node, contract, address }) => {
   try {
