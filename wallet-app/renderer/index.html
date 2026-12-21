@@ -14,7 +14,7 @@
 <aside class="sidebar" id="sidebar">
   <div class="side-brand">
     <span class="side-logo">HacdsDeFi</span>
-    <span class="ver">v0.5.0</span>
+    <span class="ver">v0.5.1</span>
   </div>
   <nav class="sidenav" id="sidenav"></nav>
   <div class="side-foot">
@@ -207,6 +207,32 @@
           <button id="btnLogOpen" class="ghost" data-i18n="settings.openLog">查看日志</button>
         </div>
       </div>
+
+      <!-- 关于与更新（2026-12-22 v0.5.1）：检测 GitHub 是否有新版，有就提示下载 -->
+      <div class="card" id="aboutCard">
+        <div class="card-hd" data-i18n="upd.card">关于与更新</div>
+        <div class="info-rows">
+          <div class="info-row">
+            <span data-i18n="upd.current">当前版本</span>
+            <span class="mono" id="updCurVer">—</span>
+          </div>
+          <div class="info-row">
+            <span data-i18n="upd.status">更新状态</span>
+            <span id="updStatus" class="muted" data-i18n="upd.notChecked">尚未检查</span>
+          </div>
+        </div>
+        <div id="updProgressWrap" hidden>
+          <div class="upd-progress"><div class="upd-progress-bar" id="updProgressBar"></div></div>
+          <div class="upd-progress-txt" id="updProgressTxt">—</div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button id="btnCheckApp" class="primary" data-i18n="upd.check">检查更新</button>
+          <button id="btnUpdDownload" class="ghost" hidden data-i18n="upd.download">下载更新</button>
+          <button id="btnUpdInstall" class="ghost" hidden data-i18n="upd.install">打开安装包</button>
+          <button id="btnUpdRelease" class="ghost" data-i18n="upd.releasePage">Release 页面</button>
+        </div>
+        <p class="desc" id="updNote" style="margin-top:8px" data-i18n="upd.note">从 GitHub Release 检查正式版；下载前会校验 SHA-256。</p>
+      </div>
     </div>
   </section>
 
@@ -267,6 +293,25 @@
       <button class="ghost" id="hacdModalClose">✕</button>
     </div>
     <div id="hacdModalBody"></div>
+  </div>
+</div>
+
+<!-- 钱包自更新提示（2026-12-22 v0.5.1）：发现新版本 → 是否下载 -->
+<div class="modal" id="updModal" hidden>
+  <div class="modal-box" style="max-width:560px">
+    <div class="pv-head">
+      <b data-i18n="upd.found">发现新版本</b>
+      <button class="ghost" id="updModalClose">✕</button>
+    </div>
+    <div id="updModalBody"></div>
+    <div class="upd-progress" id="updModalProgWrap" hidden>
+      <div class="upd-progress-bar" id="updModalProgBar"></div>
+    </div>
+    <div class="upd-progress-txt" id="updModalProgTxt" hidden>—</div>
+    <div class="modal-foot" id="updModalFoot">
+      <button id="updLater" class="ghost" data-i18n="upd.later">稍后</button>
+      <button id="updGo" class="primary" data-i18n="upd.download">下载更新</button>
+    </div>
   </div>
 </div>
 
