@@ -36,6 +36,9 @@
    ============================================================================= */
 'use strict';
 
+/** 宽松取整（'abc' / null / undefined → 0）。健康文件里的 klen/count/period 都是整数。 */
+function int(v) { const n = parseInt(v, 10); return Number.isFinite(n) ? n : 0; }
+
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -649,6 +652,84 @@ class LocalNodeManager {
       this.log('[local] keeper 启动错误: ' + e.message);
       this._setState({ keeper: 'failed' });
     });
+  }
+
+  /* ---- 健康状态文件（2026-12-25）----
+   *
+   * 租期健康值的唯一数据源是 keeper_health.json，但**它原来只有 Python
+   * keeper 会写**。用户在钱包里点「续租」走的是另一条路径（主进程直接
+   * buildTx 广播），所以续租成功后界面依然显示「租期未知」—— 键确实续上了，
+   * 只是没有任何记录告诉索引器「刚刚续过」。
+   *
+   * 这里补上：续租交易广播成功后，钱包也往同一个文件写一条批次记录。
+   * 格式与 hacds_keeper.py 的 _write_health() 保持一致，索引器两种来源
+   * 都能直接读。
+   *
+   * @param {object} o
+   *   o.uid    本次续租的唯一标识（通常用 tx hash 或时间戳）
+   *   o.period 本次授予的期数（300 期 = 300×100 块 ≈ 104 天）
+   *   o.batches [{ klen, count }] 成功的批次
+   */
+  writeKeeperHealth(o) {
+    const opts = o || {};
+    const period = int(opts.period) || 0;
+    const batches = Array.isArray(opts.batches) ? opts.batches : [];
+    if (!period || !batches.length) return { ok: false, reason: 'nothing_to_record' };
+
+    /* 健康文件必须和索引器读的**同一路径**（2026-12-25 修）。
+       索引器的 KEEPER_HEALTH_FILE 是 `os.path.dirname(__file__)/keeper_health.json`
+       —— 也就是**脚本所在目录**，而脚本路径是 servicesPath() 解析出来的。
+       所以这里不能用 resourceRoot/services（开发模式下那是 wallet-app/services，
+       和真正的 build/extra/services 不是一个目录，写了索引器读不到）。
+       直接复用 servicesPath()，两者必然一致。 */
+    /* ⚠ 不能直接用 servicesPath('keeper_health.json')（2026-12-25）。
+       servicesPath 优先返回 resourceRoot/services/<file>（打包版的布局），
+       但**索引器读的是它自己脚本所在目录**下的 keeper_health.json。
+       开发模式下脚本在 build/extra/services/，两者不是同一个目录 ——
+       写进去索引器照样读不到，界面还是「租期未知」（实测踩过）。
+       所以：先定位**索引器脚本的真实位置**，健康文件就放它旁边。 */
+    const target = path.join(path.dirname(this.servicesPath('hacds_indexer.py')), 'keeper_health.json');
+    const now = int(Date.now() / 1000);
+    const rec = {
+      ts: now,
+      ts_human: new Date(now * 1000).toISOString().replace('T', ' ').slice(0, 19),
+      func: 'rent_keys',
+      source: 'wallet',            // 标明由钱包 UI 写入（区别于 Python keeper）
+      batches_ok: batches.length,
+      batches_fail: 0,
+      keys_total: batches.reduce((a, b) => a + (int(b.count) || 0), 0),
+      period,
+      contract: this.contract || '',
+      main: opts.main || '',
+    };
+
+    /* 合并已有的逐批记录：同一 (klen, count) 只保留最新的 ts。
+     * keeper 的语义是「失败不刷新时间戳，让健康值持续下降」，
+     * 所以只有这次成功的批次才更新，没续的保持原值。 */
+    let prev = {};
+    try {
+      if (fs.existsSync(target)) {
+        const p = JSON.parse(fs.readFileSync(target, 'utf8'));
+        for (const b of (p.batches || [])) prev[int(b.klen) + ':' + int(b.count)] = b;
+      }
+    } catch (e) { prev = {}; }
+
+    for (const b of batches) {
+      const klen = int(b.klen), count = int(b.count);
+      if (!klen || !count) continue;
+      prev[klen + ':' + count] = { klen, count, ok: true, ts: now };
+    }
+    rec.batches = Object.keys(prev).map((k) => prev[k]).sort((a, b) => (a.klen - b.klen) || (a.count - b.count));
+
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, JSON.stringify(rec, null, 2), 'utf8');
+      this.log('[local] 已记录续租健康状态（period=' + period + '，' + batches.length + ' 批）');
+      return { ok: true, path: target, period };
+    } catch (e) {
+      this.log('[local] 写健康状态失败: ' + e.message);
+      return { ok: false, error: String(e && e.message || e) };
+    }
   }
 
   /** 独立停止 keeper，不影响其它服务。 */
