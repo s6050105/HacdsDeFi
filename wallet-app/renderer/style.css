@@ -1490,3 +1490,13 @@ svg.dvhip5 .st16{ fill:none; stroke:#F5E1DA; stroke-width:2; stroke-linecap:roun
 .rnl-desc{ font-size:13px; color:var(--text-dim); line-height:1.7; max-width:560px; margin:0 auto; }
 .rnl-actions{ display:flex; gap:10px; justify-content:center; margin-top:16px; }
 .rnl-note{ font-size:11.5px; color:var(--text-faint); margin-top:12px; }
+/* ---------- 提钻手续费标记（2026-12-25） ---------- */
+.tx-fee-tag{ display:block; margin-top:2px; font-size:11px; line-height:1.5; }
+.tx-fee-tag .tx-fee-real{ color:var(--amber); }
+.tx-fee-tag .muted{ color:var(--text-faint); }
+/* ---------- 续租健康提示（2026-12-25） ---------- */
+.okbox{
+  padding:12px 14px; border-radius:8px; font-size:13px; line-height:1.6;
+  background:rgba(61,214,140,.08); border:1px solid rgba(61,214,140,.35);
+  color:var(--green);
+}
