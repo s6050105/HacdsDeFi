@@ -68,6 +68,7 @@ const S = {
   otcTx: null,         // 最近一次构建的未签名交易体
   otcPreview: null,    // 翻译结果（{ header, actions[] }）
   ver: '',             // 客户端版本（主进程 app.getVersion()，自更新页/顶栏共用）
+  _pendingRent: null,   // 待记录的续租批次（广播成功后写健康文件）
   rankHacdPage: 0,     // 稀有钻榜当前页（0-based）
   rankHacdLastMode: '',// 上次口径，用于切换口径时把页码归零
 };
@@ -2177,16 +2178,54 @@ async function enrichHacdAmounts(host, records) {
        既然算得准，就该用等号 —— 「约等于」会让用户怀疑数字对不对。 */
     const hacds = total * 100000000;   // SCORE_SCALE
     const amtEl = el.querySelector('.tx-amt');
+    /* 提钻（hacd-out）：金额是**面值**，实际还要付赎回费（2026-12-25）。
+       面值 = 分数 × 1e8，但实扣 = 面值 + 0.5% + 挑钻溢价（最高 30%）。
+       用户看到「28 亿」不知道实际花了 35.75 亿，所以补一行「含费 X」。
+       费用由主进程按合约 quote_redeem 的算术算（BigInt 精确复刻）。 */
+    let feeTag = '';
+    if (rec.kind === 'hacd-out' && total > 0) {
+      feeTag = `<span class="tx-sub tx-fee-tag" data-fee-for="${total}">${t('tx.feeCalc')}</span>`;
+    }
     const txt = `${hacds.toLocaleString('en-US')} hacds`;
-    if (amtEl) amtEl.textContent = txt;
+    if (amtEl) amtEl.innerHTML = esc(txt) + feeTag;
     else {
       const main = el.querySelector('.tx-main');
       if (main) {
         const sp = document.createElement('span');
         sp.className = 'tx-amt mono';
-        sp.textContent = txt;
+        sp.innerHTML = esc(txt) + feeTag;
         main.appendChild(sp);
       }
+    }
+  }
+
+  /* 提钻手续费：按分数批量试算（2026-12-25）。
+     同一批记录里同一分数的钻石很常见，先按分数去重，避免重复请求。
+     合约不存历史价格，所以用当前池子试算 —— 显示时标「约」。 */
+  const fees = [...host.querySelectorAll('[data-fee-for]')];
+  if (fees.length) {
+    const uniq = [...new Set(fees.map((el) => Number(el.dataset.feeFor)).filter((n) => n > 0))];
+    const feeMap = {};
+    for (const sc of uniq.slice(0, 20)) {          // 一次画面上最多试算 20 种分数
+      try {
+        const r = await window.api.hacdRedeemFee({ node: S.cfg.node, contract: S.cfg.contract, sc });
+        if (r && r.ok && r.data) feeMap[sc] = r.data;
+      } catch (e) { /* 算不出就保持「计算中」，不影响列表 */ }
+    }
+    for (const el of fees) {
+      const sc = Number(el.dataset.feeFor);
+      const d = feeMap[sc];
+      if (!d) { el.textContent = ''; continue; }
+      const feeH = (Number(d.fee) / 1e8);
+      const totH = (Number(d.total) / 1e8);
+      const pct = d.premBps ? (d.premBps / 100).toFixed(1) : '0';
+      el.className = 'tx-sub tx-fee-tag';
+      el.setAttribute('title',
+        `${t('tx.feeGross')} ${(Number(d.gross) / 1e8).toLocaleString('en-US')}` +
+        ` · ${t('tx.feeBase')} ${(Number(d.baseFee) / 1e8).toFixed(4)}` +
+        ` · ${t('tx.feePrem')} ${(Number(d.premium) / 1e8).toFixed(4)}（${pct}%）`);
+      el.innerHTML = `<span class="tx-fee-real">${t('tx.feeExtra')} ${feeH.toFixed(4)} hacds</span>` +
+        ` <span class="muted">(${t('tx.feeTotal')} ${totH.toFixed(4)})</span>`;
     }
   }
 }
@@ -5129,10 +5168,21 @@ function rentHealthHtml(h) {
   const d = Number(h.remain_days);
   if (!isFinite(d)) return '';
   const color = d <= 0 ? 'var(--danger,#bf616a)' : (d <= 30 ? 'var(--warn,#d08770)' : 'var(--text-faint)');
+  /* 区分「精确」与「估算」（2026-12-25）。
+     精确 = 有续租记录（keeper 或钱包写入），时间基准可靠；
+     估算 = 完全没有记录，按协议初始 100 期倒推，只是下限参考。
+     不区分的话用户会以为估算是实测值，误判「还有很多时间」。 */
+  const estimated = (h.basis === 'estimated');
   const txt = d <= 0
     ? `· 已过期 ${Math.abs(d).toFixed(0)} 天`
-    : `· 剩余约 ${d.toFixed(0)} 天`;
-  return ` <span style="font-size:12px;color:${color}">${txt}</span>`;
+    : `· ${estimated ? '估计剩余' : '剩余约'} ${d.toFixed(0)} 天`;
+  const tail = estimated
+    ? '<span class="muted" style="font-size:11px"> (估算)</span>'
+    : '';
+  const tip = estimated
+    ? `title="${h.note || '未找到续租记录'}"`
+    : `title="上次续租距今 ${h.elapsed_days ?? '?'} 天"`;
+  return ` <span style="font-size:12px;color:${color}" ${tip}>${txt}${tail}</span>`;
 }
 
 /**
@@ -5392,12 +5442,25 @@ function renderRentPanel(host) {
   // ① 先从索引器拉续租批次
   btnLoad.onclick = async () => {
     readCfgFromUI();
-    if (!S.cfg.indexer) { hint.textContent = t('rent.noIndexer'); return; }
     btnLoad.disabled = true;
     hint.textContent = t('rent.loading');
     try {
-      const r = await window.api.httpGet({ url: `${S.cfg.indexer}/rent_batches?max=10` });
-      if (!r.ok) { hint.textContent = t('rent.loadFail') + r.error; return; }
+      /* 走主进程 → 强制本地索引器（2026-12-25）。
+         /rent_batches 依赖本地索引器的地址台账 + keeper_health.json，
+         远程 indexer.hacds.com 只有公开数据，health 全是 known:false，
+         界面会永远显示「租期未知」。所以这里不能直接打 S.cfg.indexer。 */
+      const r = await window.api.rentBatches({ max: 10 });
+      if (!r.ok) {
+        if (r.needLocalIndexer) {
+          const st = r.state || {};
+          hint.innerHTML = `<span style="color:var(--amber)">${t('rent.needLocal')}</span>`;
+          listBox.innerHTML = `<div class="warnbox" style="margin-top:8px">${t('rent.needLocalDesc')}</div>`;
+          btnDo.disabled = true;
+          return;
+        }
+        hint.textContent = t('rent.loadFail') + (r.error || '');
+        return;
+      }
       // 实测返回：{ ret, batches:[{klen,blob,count,keys,health}], total, ... }
       const all = (r.data && r.data.batches) || [];
       // ⚠ 只列「剩余租期 ≤ RENT_HEALTHY_DAYS 天」的批次。
@@ -5414,8 +5477,18 @@ function renderRentPanel(host) {
       stat.innerHTML = `<div class="proto-item"><span class="pk">${t('rent.batchCount')}</span><span class="pv">${batches.length}</span></div>`
         + `<div class="proto-item"><span class="pk">${t('rent.keyTotal')}</span><span class="pv">${total}</span></div>`;
       if (!batches.length) {
-        listBox.innerHTML = `<div class="muted">${t('rent.empty')}</div>`;
-        hint.textContent = all.length ? t('rent.allHealthy', { days: RENT_HEALTHY_DAYS }) : '';
+        /* 两种「空」要分开说（2026-12-25）：
+           · 索引器压根没数据     → 台账里还没有地址（用户该去查索引器）
+           · 有数据但都健康       → 无需操作（这是好消息，不该显示成异常）
+           原来先写 rent.empty 再改 hint，列表区永远是「台账里还没有地址」，
+           有数据时也这么显示，看着像故障。 */
+        if (all.length) {
+          listBox.innerHTML = `<div class="okbox">${t('rent.allHealthy', { days: RENT_HEALTHY_DAYS })}</div>`;
+          hint.textContent = t('rent.healthSummary', { n: all.length, days: RENT_HEALTHY_DAYS });
+        } else {
+          listBox.innerHTML = `<div class="muted">${t('rent.empty')}</div>`;
+          hint.textContent = '';
+        }
         return;
       }
       listBox.innerHTML = batches.map((b, i) =>
@@ -5457,6 +5530,10 @@ function renderRentPanel(host) {
         }
         built++;
         S.pending = res;
+        /* 记下「本笔续租了哪些批次」，广播成功后写入 keeper_health.json
+         * （2026-12-25）。不记的话界面永远显示「租期未知」—— 键续上了，
+         * 但索引器不知道什么时候续的。 */
+        S._pendingRent = { period: 300, klen: b.klen, count: b.count };
         showPreview(res);
         log(t('rent.built', { i: i + 1, n: batches.length }), 'ok');
         // 多批时只生成第一笔，避免一次弹出多张预览卡；
@@ -5829,6 +5906,15 @@ $('#pvSend').onclick = async () => {
     log(t('common.broadcastOk',{h:r.data.hash}), 'ok');
     refreshOverview();               // 立即刷新：合约内账目（due/积分）本笔已生效的会立刻反映
     schedulePostBroadcastRefresh();  // 链上余额需等打包，按出块节奏延迟再刷
+    // 续租交易：广播成功即记入续租健康文件，让「剩余 N 天」立刻算得出来
+    if (S._pendingRent) {
+      const pr = S._pendingRent;
+      S._pendingRent = null;
+      try {
+        const rr = await window.api.recordRent({ period: pr.period, batches: [{ klen: pr.klen, count: pr.count }], main: S.addr });
+        if (rr && rr.ok) log(t('rent.recorded', { n: pr.count }), 'ok');
+      } catch (e) { /* 记录失败不影响交易本身 */ }
+    }
     // C-4 第二步：lp_harvest 已上链，接着生成 remove_liquidity 的交易体
     if (S._pendingRemove) setTimeout(buildRemoveAfterHarvest, 400);
   }
