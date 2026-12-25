@@ -953,6 +953,56 @@ handle('localnode:startKeeper', async (_e, opts) => {
   }
 });
 
+/* 续租批次清单（2026-12-25）。
+ *
+ * 为什么必须单独一个 IPC，而不是让渲染层直接 httpGet：
+ *   /rent_batches 的数据源是**本地索引器的地址台账 + keeper_health.json**。
+ *   远程 indexer.hacds.com 是 Cloudflare Worker 反代的公开接口，没有这两样，
+ *   它返回的 batches 里 health 全是 known:false —— 界面就永远「租期未知」。
+ *   实测：同一个请求打本地是 remain 104.2 天，打远程是 known:false。
+ *
+ * 所以这里**只认本地索引器**，并且和建库一样：本地没起来就明确告知，
+ * 不静默退化到远程（退化后显示的「未知」会误导用户）。
+ */
+handle('rent:batches', async (_e, { max }) => {
+  try {
+    const st = localNode ? localNode.getState() : null;
+    const idxUp = !!(st && st.enabled && (st.indexer === 'ready' || st.indexer === 'starting'));
+    if (!idxUp) {
+      return { ok: false, needLocalIndexer: true, state: st || null };
+    }
+    const n = Math.min(10, Math.max(1, parseInt(max, 10) || 10));
+    const url = `http://127.0.0.1:8124/rent_batches?max=${n}`;
+    const d = await httpGetJson(url, 15000);
+    if (!d || d.ret !== 0) {
+      return { ok: false, error: (d && d.err) || '索引器返回异常', state: st };
+    }
+    return { ok: true, data: d, local: true };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+
+/* 记录一次「钱包手动续租」（2026-12-25）。
+ *
+ * 背景：租期健康值靠 keeper_health.json，但它原来只有 Python keeper 会写。
+ * 用户在钱包点「续租」不走 keeper，所以续租成功后界面依然显示「租期未知」。
+ * 这个 IPC 让渲染层在广播成功后把批次与 period 记下来。
+ *
+ * 只接受结构化的批次描述（klen/count 整数），不接受任意文件路径 ——
+ * 渲染层无法指定写到哪里，避免被诱导覆写别处的文件。
+ */
+handle('localnode:recordRent', async (_e, { period, batches, main }) => {
+  try {
+    const mgr = ensureLocalNode();
+    const list = (Array.isArray(batches) ? batches : []).slice(0, 50).map((b) => ({
+      klen: parseInt(b && b.klen, 10) || 0,
+      count: parseInt(b && b.count, 10) || 0,
+    })).filter((b) => b.klen > 0 && b.count > 0);
+    const p = parseInt(period, 10) || 0;
+    if (!list.length || !p) return { ok: false, error: '批次或 period 无效' };
+    return mgr.writeKeeperHealth({ period: p, batches: list, main: main || sessionAddr || '' });
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+
 handle('localnode:stopKeeper', async () => {
   const mgr = ensureLocalNode();
   mgr.stopKeeper();
@@ -2406,6 +2456,77 @@ handle('rank:hacdScore', async (_e, { node, force, mode, limit, offset, minScore
       minScore: minSc, offset: off, limit: n, total: totalCount,
     } };
   } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+/* 提钻手续费试算（2026-12-25）。
+ *
+ * 需求：「HACD 交易历史里增一个手续费显示（额外花了多少 hacds）」。
+ *
+ * 背景：交易列表里 hacd-out（提钻）显示的金额是**面值** ——
+ * 钻石分数 × SCORE_SCALE(1e8)，也就是「这颗钻值多少 hacds」。
+ * 但实际扣的钱比面值多，多出来的是：
+ *      base_fee = 面值 × 0.5%
+ *      premium  = 面值 × 挑钻溢价（本次均分高于池均分的比例，上限 30%）
+ * 用户看到「28亿」却不知道实际花了 35.75 亿，容易误判成本。
+ *
+ * 口径说明（重要）：合约不存历史价格，所以只能用**当前**池子状态试算。
+ * 池子均分会随时间变化，所以这个值对老交易是近似 —— 返回里带
+ * `approx: true`，前端显示时标「约」。
+ *
+ * @param {number} sc 钻石总分（合约里的整数分，不是 ×1e8 后的值）
+ */
+handle('hacd:redeemFee', async (_e, { node, contract, sc }) => {
+  try {
+    const base = (node || NODE_DEFAULT).replace(/\/$/, '');
+    const C = contract || CONTRACT_V3000;
+    const score = Number(sc) || 0;
+    if (!(score > 0)) return { ok: false, error: '分数无效' };
+
+    // 一次取齐三个池子视图（串行：sandbox 每 IP 并发上限 2）
+    const call = async (fn) => {
+      const q = `contract=${C}&function=${fn}&caller=${C}`;
+      const d = await sandboxGet(`${base}/query/contract/sandboxcall?${q}`);
+      return (d && d.ret === 0) ? d.ret_val : null;
+    };
+    const poolScore = await call('hacd_score_total');
+    const poolCnt = await call('hacd_count');
+    if (poolScore == null || poolCnt == null) {
+      return { ok: false, error: '无法读取池子状态' };
+    }
+
+    // 复刻合约 quote_redeem 的算术（定长整数，用 BigInt 避免精度丢失）
+    const SCORE_SCALE = 100000000n;
+    const gross = BigInt(score) * SCORE_SCALE;
+    const cnt = BigInt(poolCnt);
+    const ps = BigInt(poolScore);
+    if (cnt === 0n) return { ok: false, error: '池子为空' };
+    if (ps < gross) return { ok: false, error: '池内分数不足' };
+
+    const avg = ps / cnt;
+    let premBps = 0n;
+    if (avg > 0n && gross > avg) {
+      premBps = ((gross - avg) * 10000n) / avg;      // CHERRY_SLOPE_BPS = 10000
+      if (premBps > 3000n) premBps = 3000n;          // CHERRY_PREMIUM_MAX_BPS
+    }
+    const baseFee = (gross * 50n) / 10000n;          // REDEEM_FEE_BPS = 50
+    const premium = (gross * premBps) / 10000n;
+    const fee = baseFee + premium;
+
+    return { ok: true, data: {
+      score,
+      gross: gross.toString(),
+      baseFee: baseFee.toString(),
+      premium: premium.toString(),
+      premBps: Number(premBps),
+      fee: fee.toString(),                            // 额外花的部分
+      total: (gross + fee).toString(),                // 实际扣的总量
+      poolAvg: avg.toString(),
+      poolScore: ps.toString(),
+      poolCount: cnt.toString(),
+      approx: true,        // 用当前池子算的，历史交易是近似值
+      at: Date.now(),
+    } };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 });
 
 // ---- 协议状态总览（D19）----
