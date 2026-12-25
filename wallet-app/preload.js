@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('api', {
   hacdDetails: (req) => ipcRenderer.invoke('hacd:details', req),
   // 只取钻石基因（number + visual_gene），供前端算分数用（2026-12-10）
   hacdGenes: (req) => ipcRenderer.invoke('hacd:genes', req),
+  // 提钻手续费试算（2026-12-25）：按钻石分数算实际扣多少 hacds（含费）
+  hacdRedeemFee: (req) => ipcRenderer.invoke('hacd:redeemFee', req),
   protocolOverview: (req) => ipcRenderer.invoke('protocol:overview', req),
 
   // ---- 交易历史（2026-12-10）----
@@ -91,6 +93,10 @@ contextBridge.exposeInMainWorld('api', {
   nodeVersionInfo: () => ipcRenderer.invoke('localnode:nodeVersion'),
   checkNodeUpdate: () => ipcRenderer.invoke('localnode:checkUpdate'),
   startKeeper: (opts) => ipcRenderer.invoke('localnode:startKeeper', opts),
+  // 钱包手动续租成功后记录健康状态（2026-12-25）
+  recordRent: (req) => ipcRenderer.invoke('localnode:recordRent', req),
+  // 续租批次清单：只读本地索引器（远程没有健康数据，2026-12-25）
+  rentBatches: (req) => ipcRenderer.invoke('rent:batches', req),
   stopKeeper: () => ipcRenderer.invoke('localnode:stopKeeper'),
 
   // ---- 钱包客户端自更新（2026-12-22 v0.5.1）----
