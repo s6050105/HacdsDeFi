@@ -47,6 +47,7 @@ hacds keeper —— 无许可的账本键续租（H-2 / A 方案）
 """
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -636,6 +637,202 @@ def _collect_jobs(args, include_addr_keys=True):
     return jobs
 
 
+# --------------------------------------------------------------------------
+# 全量用户地址键（2026-12-30 资产丢失事故根因修复）
+#
+# 旧实现只信索引器 `/rent_keys` ← `watch.json`。但 watch 依赖扫块窗口
+# （默认回溯 500 块）和有限的 kind/选择器识别；实测服务器 watch 只有
+# 16 个地址，而同一索引器 txindex 的 31,024 笔历史交易里出现 332 个
+# 用户地址 —— 316 个地址从未进入续租清单，键到期物理删除、资产归零。
+#
+# 合约无法枚举地址键，所以 keeper 必须从**全量交易历史**重建地址全集：
+#   /txlist 分页拉全量 → actor + counterparty → base58check 校验
+#   → 每个地址构造 u:/ln:/ck:/bad: 四类键 → topup_keys 补期
+# topup_keys 只补已存在的键（storage_stat != nil），对不存在的键安全跳过，
+# 因此「宁多勿漏」不会新建键、也不会产生房租开销。
+# --------------------------------------------------------------------------
+ADDR_KEY_PREFIXES = (b"u:", b"ln:", b"ck:", b"bad:")
+
+
+def _txindex_walk(indexer, node=None, window_sec=6 * 3600, max_depth=6):
+    """分页遍历索引器 /txlist 全量交易，返回 (记录字典{hash: rec}, 窗口数)。
+
+    按时间窗口切分；若某窗口仍返回满 1000 条则二分递归，保证不截断漏单。
+    """
+    base = indexer.rstrip("/")
+    try:
+        stats = http_get(base + "/txstats", timeout=15)
+    except Exception:
+        stats = {}
+    try:
+        one = http_get(base + "/txlist?limit=1", timeout=15)
+        last_ts = int((one.get("list") or [{}])[0].get("ts") or 0)
+    except Exception:
+        last_ts = 0
+    now = int(time.time())
+    end = max(now, last_ts) + 3600
+
+    # 起点：优先用 txindex.minHeight 对应区块时间；失败则回退 90 天
+    start = now - 90 * 86400
+    min_h = stats.get("minHeight")
+    if min_h:
+        try:
+            intro = http_get(
+                "%s/query/block/intro?height=%d" % (
+                    (node or "http://127.0.0.1:8082").rstrip("/"), int(min_h)),
+                timeout=10)
+            t = intro.get("timestamp") or intro.get("time")
+            if t:
+                start = int(t) - 86400
+        except Exception:
+            pass
+    start = max(1, min(start, end - window_sec))
+
+    recs = {}
+
+    def walk(s, e, depth=0):
+        if s >= e or depth > max_depth:
+            return
+        url = "%s/txlist?limit=1000&since=%d&until=%d" % (base, s, e)
+        r = None
+        for attempt in range(3):
+            try:
+                r = http_get(url, timeout=25)
+                break
+            except Exception as ex:                              # noqa: BLE001
+                if attempt == 2:
+                    print("  [WARN] /txlist 窗口 %d-%d 读取失败：%s" % (s, e, str(ex)[:100]))
+                    return
+                time.sleep(0.5)
+        rows = r.get("list") or []
+        for t in rows:
+            h = t.get("hash")
+            if h:
+                recs[h] = t
+        if len(rows) >= 1000 and depth < max_depth:
+            mid = (s + e) // 2
+            walk(s, mid, depth + 1)
+            walk(mid, e, depth + 1)
+
+    cur = start
+    nwin = 0
+    while cur < end:
+        nxt = min(cur + window_sec, end)
+        walk(cur, nxt)
+        cur = nxt
+        nwin += 1
+    return recs, nwin
+
+
+def _valid_addrs(iterable):
+    """base58check 校验，过滤非法地址；返回排序去重的地址列表。"""
+    out = set()
+    for a in iterable:
+        if not isinstance(a, str) or not a:
+            continue
+        try:
+            _addr_to_21(a)
+        except Exception:                                        # noqa: BLE001
+            continue
+        out.add(a)
+    return sorted(out)
+
+
+def all_user_addrs(args, verbose=True):
+    """所有可能持有合约地址键的用户地址（交易历史 + watch + seed + 自定义文件）。
+
+    返回 (addrs, stats_dict)。
+    """
+    addrs = set()
+    stats = {"txindex_txs": 0, "txindex_addrs": 0, "watch_addrs": 0,
+             "seed_addrs": 0, "file_addrs": 0}
+
+    # ① 交易历史全量（权威，覆盖所有曾与合约交互的地址）
+    try:
+        recs, nwin = _txindex_walk(args.indexer, getattr(args, "node", None))
+        tx_addrs = set()
+        for t in recs.values():
+            for f in ("actor", "counterparty"):
+                a = t.get(f)
+                if a:
+                    tx_addrs.add(a)
+        tx_addrs = set(_valid_addrs(tx_addrs))
+        stats["txindex_txs"] = len(recs)
+        stats["txindex_addrs"] = len(tx_addrs)
+        addrs |= tx_addrs
+    except Exception as e:                                       # noqa: BLE001
+        print("  [WARN] 交易历史地址全集不可用：%s" % str(e)[:150])
+
+    # ② 索引器 watch 台账（可能含手动注入的地址）
+    try:
+        w = http_get(args.indexer.rstrip("/") + "/watchlist", timeout=15)
+        waddrs = set(_valid_addrs((w.get("watch") or {}).keys()))
+        stats["watch_addrs"] = len(waddrs)
+        addrs |= waddrs
+    except Exception:
+        pass
+
+    # ③ 首注人 / BURN / keeper 自己
+    seeds, _ = seed_addr_jobs(args)
+    sset = set()
+    for j in seeds:
+        raw = bytes.fromhex(j["blob"])
+        # 从 u:/ck: 键还原地址用于统计（仅展示）
+        sset.add(j["blob"])
+    seed_a = set(_valid_addrs([args.main, args.contract]))
+    stats["seed_addrs"] = len(seed_a)
+    addrs |= seed_a
+
+    # ④ 外部地址清单（评分库导出等），每行一个地址
+    extra = getattr(args, "addr_file", None)
+    if extra:
+        try:
+            lines = [x.strip() for x in open(extra, encoding="utf-8")]
+            fa = set(_valid_addrs(lines))
+            stats["file_addrs"] = len(fa)
+            addrs |= fa
+        except Exception as e:                                   # noqa: BLE001
+            print("  [WARN] 地址文件读取失败：%s" % str(e)[:100])
+
+    out = sorted(addrs)
+    stats["total"] = len(out)
+    if verbose:
+        print("地址全集：交易历史 %d 笔 / %d 地址，watch %d，首注 %d，"
+              "文件 %d → 合计 %d 地址（%d 个四类键）"
+              % (stats["txindex_txs"], stats["txindex_addrs"],
+                 stats["watch_addrs"], stats["seed_addrs"],
+                 stats["file_addrs"], stats["total"], stats["total"] * 4))
+    return out, stats
+
+
+def all_user_addr_jobs(addrs):
+    """按地址全集构造四类地址键 job，按 klen 分组（排序保证批次稳定）。"""
+    groups = {}
+    for a in addrs:
+        try:
+            a21 = _addr_to_21(a)
+        except Exception:                                        # noqa: BLE001
+            continue
+        for prefix in ADDR_KEY_PREFIXES:
+            key = prefix + a21
+            groups.setdefault(len(key), set()).add(key)
+    return [{"klen": k, "blob": b"".join(sorted(v)).hex()}
+            for k, v in sorted(groups.items())]
+
+
+def _dedup_jobs(jobs):
+    """按 (klen, blob) 去重，避免 seed/watch/交易历史重叠导致重复广播。"""
+    seen = set()
+    out = []
+    for j in jobs:
+        sig = (j["klen"], j["blob"].lower())
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append(j)
+    return out
+
+
 def seed_addr_jobs(args):
     """合约无法枚举的首注地址键：u:/ck:<首注人> 与 u:/ck:<BURN>。
 
@@ -882,6 +1079,11 @@ def _effective_period(args, jobs):
     return period
 
 
+def _blob_hash(klen, blob_hex):
+    """批次内容指纹。用于健康记录匹配，避免地址集变化后按 (klen,count) 错跳。"""
+    return hashlib.sha256(("%d:%s" % (klen, blob_hex.lower())).encode("ascii")).hexdigest()[:16]
+
+
 def _topup_skip_map(args):
     """topup 模式下，读取上一轮健康记录里**确实成功补期**的批次时间戳。
 
@@ -890,6 +1092,9 @@ def _topup_skip_map(args):
         第一轮全量补期，彻底刷新状态；
       · 之后同一 period 的 topup 轮次，若距上次成功不足授予租期的 70%，
         就跳过该批，避免 daemon 每 30 分钟重复全额 storage_rent 白烧 gas。
+      · 2026-12-30 修复：匹配键从 (klen, count) 改为 blob 内容指纹。
+        原实现只要键数相同就认为"续过"，新增/删除地址导致切片重排时
+        会把含新键的批次误判为已续，直接漏掉新用户的地址键。
     """
     if int(getattr(args, "period", 0) or 0) <= 0:
         return {}
@@ -902,11 +1107,36 @@ def _topup_skip_map(args):
             return {}
         out = {}
         for b in (h.get("batches") or []):
-            if b.get("ok") and b.get("ts"):
-                out[(b.get("klen"), b.get("count"))] = b
+            if b.get("ok") and b.get("ts") and b.get("blob_hash"):
+                out[(b.get("klen"), b.get("blob_hash"))] = b
         return out
     except Exception:                                            # noqa: BLE001
         return {}
+
+
+def _preflight_batch(args, j, func, keyfile=None):
+    """广播前用 sandboxcall 预演，拒绝必败交易（杜绝"提交成功"假绿）。
+
+    2026-12-30 事故：period=3000 每笔 OutOfGas 回滚，但 /submit/transaction
+    的 ret=0 让健康文件一路 batches_ok=65/fail=0，键到期删光都没人知道。
+    sandboxcall 在相同乐观快照下跑同一函数，能直接给出业务返回码与真实
+    storage gas；预演不过就绝不广播，且把失败原因写进健康记录。
+    """
+    params = "0x%s:bytes,%d:u128,%d:u128" % (j["blob"], j["klen"], args.period)
+    q = {"contract": args.contract, "function": func,
+         "caller": args.main or args.contract, "params": params}
+    url = args.node.rstrip("/") + "/query/contract/sandboxcall?" + urllib.parse.urlencode(q)
+    r = http_get(url, timeout=25)
+    if r.get("ret") != 0:
+        return False, "沙箱预检 HTTP 错误：%s" % (r.get("err") or r.get("ret"))
+    rv = r.get("ret_val")
+    if rv not in (0, "0", None):
+        return False, "沙箱预检合约返回 %r（通常为期数越界/长度不符/gas 超限）" % rv
+    gas = r.get("gas_use") or {}
+    st = int(gas.get("storage") or 0)
+    if st > STORAGE_BUDGET:
+        return False, "沙箱预检 storage=%d 超预算 %d" % (st, STORAGE_BUDGET)
+    return True, st
 
 
 def _execute(args, jobs, func, reward_per_key):
@@ -928,7 +1158,8 @@ def _execute(args, jobs, func, reward_per_key):
     skipped_log = []
     for j in jobs:
         n = len(bytes.fromhex(j["blob"])) // j["klen"]
-        rec = skip_map.get((j["klen"], n))
+        bh = _blob_hash(j["klen"], j["blob"])
+        rec = skip_map.get((j["klen"], bh))
         if rec and (now0 - int(rec["ts"])) < grace_sec:
             skipped_log.append(rec)
         else:
@@ -957,7 +1188,7 @@ def _execute(args, jobs, func, reward_per_key):
 
     keyfile = _load_keyfile()
 
-    ok = fail = 0
+    ok = fail = noop = 0
     # 逐批记录续租结果，供前端算「剩余租期健康值」。
     # 链上查不到 live 值（storage_stat 是 VM 内置、合约未暴露），
     # 所以只能记「这批键最后一次被续租是什么时候」，再用
@@ -965,10 +1196,25 @@ def _execute(args, jobs, func, reward_per_key):
     batch_log = list(skipped_log)
     for i, j in enumerate(jobs, 1):
         n = len(bytes.fromhex(j["blob"])) // j["klen"]
+        bh = _blob_hash(j["klen"], j["blob"])
         # 同上：不换行会丢日志（Tee-Object 按行写）。
         print("[%d/%d] klen=%d %d 键 ..." % (i, len(jobs), j["klen"], n), flush=True)
-        entry = {"klen": j["klen"], "count": n, "ok": False, "ts": int(time.time())}
+        entry = {"klen": j["klen"], "count": n, "blob_hash": bh,
+                 "ok": False, "ts": int(time.time())}
         try:
+            # 广播前沙箱预演：直接检出 period 越界/超桶/执行失败，
+            # 不再把"入池 ret=0"当成"续租成功"。
+            pre_ok, pre_info = _preflight_batch(args, j, func)
+            if not pre_ok:
+                raise RuntimeError(pre_info)
+            if func == "topup_keys" and pre_info == 0:
+                # 沙箱没触发任何 storage_rent：这批键要么已全过期删除、
+                # 要么租期已够长，广播纯属白烧手续费。
+                noop += 1
+                entry["noop"] = True
+                print("[SKIP] 无需补期（沙箱 storage=0）")
+                batch_log.append(entry)
+                continue
             tx, signed = build_rent_tx(args.txbuild, args.node, args.main,
                                        args.contract, j["klen"], j["blob"],
                                        args.period, keyfile=keyfile, func=func)
@@ -991,7 +1237,7 @@ def _execute(args, jobs, func, reward_per_key):
         batch_log.append(entry)
         time.sleep(args.delay)
 
-    print("\n完成：成功 %d / 失败 %d" % (ok, fail))
+    print("\n完成：成功 %d / 失败 %d / 无需补期跳过 %d" % (ok, fail, noop))
 
     # ⚠ 2026-11-15 审计 H-2：写一份健康状态文件，让索引器/监控能判断
     #   "keeper 到底有没有在跑、上一轮续了什么"。
@@ -1040,17 +1286,19 @@ def _write_health(args, func, ok, fail, total_keys, batches=None):
             if os.path.exists(health_path):
                 p = json.load(open(health_path, encoding="utf-8"))
                 for b in (p.get("batches") or []):
-                    prev_batches[(b.get("klen"), b.get("count"))] = b
+                    if b.get("blob_hash"):
+                        prev_batches[(b.get("klen"), b.get("blob_hash"))] = b
         except Exception:                                        # noqa: BLE001
             prev_batches = {}
         merged = []
         for b in batches:
-            key = (b.get("klen"), b.get("count"))
-            if b.get("ok"):
+            key = (b.get("klen"), b.get("blob_hash"))
+            if b.get("ok") and not b.get("noop"):
                 merged.append(b)                     # 成功：刷新时间戳
             elif key in prev_batches:
-                kept = dict(prev_batches[key])       # 失败：保留上次成功的记录
-                kept["last_err"] = b.get("err")
+                kept = dict(prev_batches[key])       # 失败/noop：保留上次成功的记录
+                if b.get("err"):
+                    kept["last_err"] = b.get("err")
                 merged.append(kept)
             else:
                 merged.append(b)
@@ -1080,7 +1328,12 @@ def _write_health(args, func, ok, fail, total_keys, batches=None):
 
 def cmd_run(args):
     """常规续租：领报酬。只在 live < period/3 时才真正续。"""
-    jobs = _collect_jobs(args, include_addr_keys=True)
+    jobs = _collect_jobs(args, include_addr_keys=False)
+    addrs, _ = all_user_addrs(args)
+    jobs += all_user_addr_jobs(addrs)
+    seeds, _ = seed_addr_jobs(args)
+    jobs += seeds
+    jobs = _dedup_jobs(jobs)
     return _execute(args, jobs, "rent_keys", RENT_REWARD_HAC)
 
 
@@ -1124,9 +1377,13 @@ def cmd_daemon(args):
         print("\n----- 第 %d 轮  %s -----" % (
             round_no, time.strftime("%Y-%m-%d %H:%M:%S")))
         try:
-            jobs = _collect_jobs(args, include_addr_keys=True)
+            # 固定键 + 全量用户地址键 + 首注地址键；不再只依赖 watch 的 16 个地址
+            jobs = _collect_jobs(args, include_addr_keys=False)
+            addrs, _ = all_user_addrs(args)
+            jobs += all_user_addr_jobs(addrs)
             seeds, _ = seed_addr_jobs(args)
             jobs += seeds
+            jobs = _dedup_jobs(jobs)
             if not jobs:
                 print("  没有可续租的键（可能索引器还没扫到）")
                 rc = 0
@@ -1237,12 +1494,73 @@ def cmd_topup(args):
                  " + u:/ck:<BURN>" if len(seeds) > 1 else ""))
 
     if args.include_addr_keys:
-        extra = _collect_jobs(args, include_addr_keys=True)
+        addrs, _ = all_user_addrs(args)
+        extra = all_user_addr_jobs(addrs)
         jobs += extra
-        if extra:
-            print("（另含索引器提供的 %d 批活跃地址键）" % len(extra))
+        print("（另含全量用户地址的 %d 组四类键）" % len(extra))
 
+    jobs = _dedup_jobs(jobs)
     return _execute(args, jobs, "topup_keys", 0)
+
+
+def cmd_audit(args):
+    """键覆盖率与存活普查（只读，不广播、不需要私钥）。
+
+    输出：
+      · 索引器 watch 地址数 vs 交易历史全量地址数（暴露漏续规模）
+      · 全量四类键按容量切批后，每批沙箱 storage gas（>0 表示确有键需补期）
+      · 已物理删除/已够期的批次标记 noop
+    """
+    addrs, stats = all_user_addrs(args)
+    try:
+        rk = http_get(args.indexer.rstrip("/") + "/rent_keys", timeout=15)
+        # 对全量地址构造 u: 键，与 watch 返回的键集合求交
+        wk = set()
+        for g in (rk.get("groups") or []):
+            for k in (g.get("keys") or []):
+                wk.add(k.lower())
+        waddrs = set()
+        for a in addrs:
+            try:
+                k = b"u:" + _addr_to_21(a)
+                if k.hex() in wk:
+                    waddrs.add(a)
+            except Exception:                                    # noqa: BLE001
+                continue
+    except Exception:
+        waddrs = set()
+    print("watch 覆盖：%d / %d 地址（漏 %d）"
+          % (len(waddrs), len(addrs), max(0, len(addrs) - len(waddrs))))
+    if getattr(args, "addr_file", None):
+        with open(args.addr_file, "w", encoding="utf-8") as f:
+            f.write("\n".join(addrs) + "\n")
+        print("地址全集已导出：%s" % args.addr_file)
+
+    jobs = all_user_addr_jobs(addrs)
+    _effective_period(args, jobs)
+    split = []
+    for j in jobs:
+        split.extend(_split_job(j, args.period))
+    live_batches = need_batches = 0
+    by_klen = {}
+    for j in split:
+        n = len(bytes.fromhex(j["blob"])) // j["klen"]
+        ok, info = _preflight_batch(args, j, "topup_keys")
+        if not ok:
+            print("  [ERR] klen=%d %d 键：%s" % (j["klen"], n, info))
+            continue
+        if info > 0:
+            live_batches += 1
+            need_batches += n
+            s = by_klen.setdefault(j["klen"], [0, 0])
+            s[0] += 1
+            s[1] += n
+    print("普查完成：%d 批 / %d 键，其中 %d 批（至多 %d 键）仍有存活且需补期的键"
+          % (len(split), sum(len(bytes.fromhex(j["blob"])) // j["klen"] for j in split),
+             live_batches, need_batches))
+    for klen, (b, n) in sorted(by_klen.items()):
+        print("  klen=%2d：%d 批 / %d 键需补期" % (klen, b, n))
+    return 0
 
 
 def selftest() -> int:
@@ -1366,7 +1684,7 @@ def selftest() -> int:
 def main():
     ap = argparse.ArgumentParser(description="hacds keeper —— 无许可账本键续租")
     ap.add_argument("cmd",
-                    choices=["check", "quote", "run", "topup", "selftest", "daemon"])
+                    choices=["check", "quote", "run", "topup", "selftest", "daemon", "audit"])
     ap.add_argument("--interval", type=int, default=1800,
                     help="daemon 模式下两轮之间的秒数（默认 1800 = 30 分钟）")
     ap.add_argument("--indexer", default=DEFAULT_INDEXER)
@@ -1388,6 +1706,8 @@ def main():
     ap.add_argument("--vault-period", type=int, default=100,
                     help="续租 B 的股东键时用的目标租期（默认 100；"
                          "越大单笔能装的地址越少，见 _vault_max_addrs）")
+    ap.add_argument("--addr-file", default="",
+                    help="额外地址清单（每行一个地址）；audit 时也可用于导出全量地址")
     args = ap.parse_args()
     if args.period is None:
         args.period = RENT_PERIOD
@@ -1398,6 +1718,8 @@ def main():
         sys.exit(cmd_check(args))
     if args.cmd == "quote":
         sys.exit(cmd_quote(args))
+    if args.cmd == "audit":
+        sys.exit(cmd_audit(args))
     if not args.main:
         raise SystemExit("%s 需要 --main <keeper 地址>" % args.cmd)
     if args.cmd == "topup":
