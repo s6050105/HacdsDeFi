@@ -176,14 +176,31 @@ def _value_len(klen: int, blob_hex: str) -> int:
     return max(_one_value_len(raw[i * klen:(i + 1) * klen]) for i in range(n))
 
 
+def max_safe_period(klen: int, blob_hex: str) -> int:
+    """该键型在 storage 桶预算下**单键**能承受的最大 period（受合约上限约束）。
+
+    单键成本 = (值字节 + VALUE_BASE) × period，必须 ≤ STORAGE_BUDGET；
+    否则哪怕只装 1 个键也必然 OutOfGas 整笔回滚。
+    """
+    unit = _value_len(klen, blob_hex) + VALUE_BASE
+    if unit <= 0:
+        return RENT_PERIOD * 10
+    return max(0, min(RENT_PERIOD * 10, STORAGE_BUDGET // unit))
+
+
 def max_keys_per_batch(klen: int, blob_hex: str, period: int = RENT_PERIOD) -> int:
-    """该键型单笔最多能续几个（storage 桶不超限）。"""
+    """该键型单笔最多能续几个（storage 桶不超限）。
+
+    ⚠ 2026-12-30：单键本身就超桶时返回 0，不再用 max(1, ...) 硬发必败交易。
+    服务器 keeper 曾以 period=3000 跑 rent_keys，u: 单键 68×3000=204,000
+    > 111,911，每笔都 OutOfGas，但 /submit/transaction 的 ret=0 让健康文件
+    一直显示 batches_ok=65 / fail=0，键到期删除而监控全绿。
+    """
     unit = _value_len(klen, blob_hex) + VALUE_BASE
     per_key = unit * period
     if per_key <= 0:
         return RENT_MAX_KEYS
-    n = STORAGE_BUDGET // per_key
-    return max(1, min(n, RENT_MAX_KEYS))
+    return min(STORAGE_BUDGET // per_key, RENT_MAX_KEYS)
 
 
 # ⚠ 2026-11-20：显式带 User-Agent。
@@ -248,7 +265,7 @@ def _validate_batch(b):
         k = raw[off:off + klen]
         if not any(k.startswith(p) for p in ALLOWED_KEY_PREFIXES):
             raise SystemExit("索引器返回了白名单外的键前缀：%r" % k[:4])
-    return {"klen": klen, "blob": raw.hex()}
+    return {"klen": klen, "blob": raw.hex(), "count": len(raw) // klen}
 
 
 def fetch_batches(indexer, max_keys=10):
@@ -619,6 +636,31 @@ def _collect_jobs(args, include_addr_keys=True):
     return jobs
 
 
+def seed_addr_jobs(args):
+    """合约无法枚举的首注地址键：u:/ck:<首注人> 与 u:/ck:<BURN>。
+
+    索引器 /rent_keys 只覆盖它 watch 到的地址，首注人/BURN 未必在其中；
+    topup 与 daemon 每轮都并上这 4 个键，避免最关键的创世键漏续。
+    klen 必须按前缀逐个算：u: 是 2+21=23，ck: 是 3+21=24。
+    """
+    burn = args.contract            # BURN_ADDR 常量 == 合约地址（:182）
+    seeds = []
+    for a in (args.main, burn):
+        if a and a not in seeds:
+            seeds.append(a)
+    jobs = []
+    for a in seeds:
+        try:
+            a21 = _addr_to_21(a)
+        except Exception as e:                                    # noqa: BLE001
+            print("  [WARN] 跳过地址键 %s：%s" % (a, e))
+            continue
+        for prefix in (b"u:", b"ck:"):
+            key = prefix + a21
+            jobs.append({"klen": len(key), "blob": key.hex()})
+    return jobs, seeds
+
+
 # --------------------------------------------------------------------------
 # 合约 B（金库分红）的续租 —— 2026-11-18
 #
@@ -802,6 +844,13 @@ def _split_job(job, period):
     blob = bytes.fromhex(job["blob"])
     n = len(blob) // klen
     cap = max_keys_per_batch(klen, job["blob"], period)
+    if cap <= 0:
+        safe = max_safe_period(klen, job["blob"])
+        raise ValueError(
+            "period=%d 时 klen=%d 单键即超 storage 预算（%d > %d），"
+            "该批最大安全 period=%d，拒绝广播必败交易"
+            % (period, klen, (_value_len(klen, job["blob"]) + VALUE_BASE) * period,
+               STORAGE_BUDGET, safe))
     if n <= cap:
         return [job]
     out = []
@@ -811,13 +860,83 @@ def _split_job(job, period):
     return out
 
 
+def _effective_period(args, jobs):
+    """自动把 period 降到所有批次单键都不超 storage 桶的安全值。
+
+    2026-12-30 事故：服务器 keeper 以 period=3000 常驻跑 rent_keys，
+    u: 单键 68×3000=204,000 > 111,911，每笔 OutOfGas 回滚；但健康文件
+    只记 submit ret=0，显示 batches_ok=65/fail=0，键到期删除而监控全绿。
+    这里按最严批次降级，保证任何 --period 都不会再广播必败交易。
+    """
+    period = int(args.period)
+    if jobs:
+        safe = min(max_safe_period(j["klen"], j["blob"]) for j in jobs)
+        if safe <= 0:
+            raise SystemExit("键型超出 storage 预算，无法续租（请检查键分组）")
+        if period > safe:
+            print("⚠ period=%d 单笔 storage 超桶（本轮最严安全上限 %d），"
+                  "自动降级为 %d 期（≈%.1f 天）"
+                  % (period, safe, safe, safe * 100 * 300 / 86400.0))
+            args.period = safe
+            period = safe
+    return period
+
+
+def _topup_skip_map(args):
+    """topup 模式下，读取上一轮健康记录里**确实成功补期**的批次时间戳。
+
+    只在上一轮也是 topup_keys 且 period 一致时才采信：
+      · 兼容旧 health（func=rent_keys / period=3000 的假绿记录）→ 返回空，
+        第一轮全量补期，彻底刷新状态；
+      · 之后同一 period 的 topup 轮次，若距上次成功不足授予租期的 70%，
+        就跳过该批，避免 daemon 每 30 分钟重复全额 storage_rent 白烧 gas。
+    """
+    if int(getattr(args, "period", 0) or 0) <= 0:
+        return {}
+    hp = getattr(args, "health", None) or DEFAULT_HEALTH
+    try:
+        if not os.path.exists(hp):
+            return {}
+        h = json.load(open(hp, encoding="utf-8"))
+        if h.get("func") != "topup_keys" or int(h.get("period", 0)) != int(args.period):
+            return {}
+        out = {}
+        for b in (h.get("batches") or []):
+            if b.get("ok") and b.get("ts"):
+                out[(b.get("klen"), b.get("count"))] = b
+        return out
+    except Exception:                                            # noqa: BLE001
+        return {}
+
+
 def _execute(args, jobs, func, reward_per_key):
     """逐批构造并广播。func = rent_keys（有报酬）或 topup_keys（无报酬）。"""
+    _effective_period(args, jobs)
+
     # H-4：先按 klen 分级切分，避免单笔撞 storage 桶整笔回滚
     split_jobs = []
     for j in jobs:
         split_jobs.extend(_split_job(j, args.period))
     jobs = split_jobs
+
+    # topup_keys 不看 live 阈值，只要 live < period×100 块就全额 storage_rent；
+    # daemon 高频轮次必须靠健康记录跳过未到期批次，否则每轮白烧 gas。
+    skip_map = _topup_skip_map(args) if func == "topup_keys" else {}
+    grace_sec = int(args.period) * 100 * 300 * 0.7
+    now0 = int(time.time())
+    broadcast_jobs = []
+    skipped_log = []
+    for j in jobs:
+        n = len(bytes.fromhex(j["blob"])) // j["klen"]
+        rec = skip_map.get((j["klen"], n))
+        if rec and (now0 - int(rec["ts"])) < grace_sec:
+            skipped_log.append(rec)
+        else:
+            broadcast_jobs.append(j)
+    if skipped_log:
+        print("跳过 %d 批仍在租期内的键（上次补期未满 %.1f 天）"
+              % (len(skipped_log), grace_sec / 86400.0))
+    jobs = broadcast_jobs
 
     total = sum(len(bytes.fromhex(j["blob"])) // j["klen"] for j in jobs)
     label = "续租" if func == "rent_keys" else "补期（无报酬）"
@@ -843,7 +962,7 @@ def _execute(args, jobs, func, reward_per_key):
     # 链上查不到 live 值（storage_stat 是 VM 内置、合约未暴露），
     # 所以只能记「这批键最后一次被续租是什么时候」，再用
     # 授予租期（period × 100 块）倒推剩余量。
-    batch_log = []
+    batch_log = list(skipped_log)
     for i, j in enumerate(jobs, 1):
         n = len(bytes.fromhex(j["blob"])) // j["klen"]
         # 同上：不换行会丢日志（Tee-Object 按行写）。
@@ -987,7 +1106,15 @@ def cmd_daemon(args):
       · 收到 Ctrl+C → 正常退出
     """
     interval = max(60, int(getattr(args, "interval", 1800) or 1800))
-    print("=== keeper daemon 启动：每 %d 秒一轮，period=%s ===" % (interval, args.period))
+    # 2026-12-30：常驻模式全面改用 topup_keys（无报酬、无视 live < period/3 阈值）。
+    # 原 rent_keys 的 period/3 阈值在大 period 下窗口极窄，且 period=3000 单键
+    # 204,000 gas 超 111,911 桶上限必然 OutOfGas，导致键到期删除而监控全绿。
+    # topup_keys 只要 live < period×100 块就补满，配 _topup_skip_map 跳过未到期
+    # 批次，高频 daemon 也不会白烧 gas。
+    if getattr(args, "period", None) is None:
+        args.period = RENT_PERIOD
+    print("=== keeper daemon 启动（topup_keys）：每 %d 秒一轮，period=%s ==="
+          % (interval, args.period))
     print("    合约=%s   keeper=%s" % (args.contract, args.main))
 
     consecutive_fail = 0
@@ -998,6 +1125,8 @@ def cmd_daemon(args):
             round_no, time.strftime("%Y-%m-%d %H:%M:%S")))
         try:
             jobs = _collect_jobs(args, include_addr_keys=True)
+            seeds, _ = seed_addr_jobs(args)
+            jobs += seeds
             if not jobs:
                 print("  没有可续租的键（可能索引器还没扫到）")
                 rc = 0
@@ -1005,11 +1134,11 @@ def cmd_daemon(args):
                 #   否则索引器的 /keeper_health 永远停在最后一次真正续租的时刻，
                 #   看起来像"keeper 挂了"，实际它活得好好的、只是这轮没活干。
                 try:
-                    _write_health(args, "rent_keys", 0, 0, 0)
+                    _write_health(args, "topup_keys", 0, 0, 0)
                 except Exception as e:                            # noqa: BLE001
                     print("  （health 写入失败：%s）" % str(e)[:80])
             else:
-                rc = _execute(args, jobs, "rent_keys", RENT_REWARD_HAC)
+                rc = _execute(args, jobs, "topup_keys", 0)
 
             # 合约 B 的股东键：独立的一段，失败不影响 A 的续租结论
             if getattr(args, "vault", ""):
@@ -1098,28 +1227,10 @@ def cmd_topup(args):
     #   u:<首注人>   ← settle_and_write(main,0/1) 创建
     #   ck:<首注人>  ← 同上，检查点
     #   u:<BURN>     ← wr_u_field(BURN_ADDR, 2, ...) 铸死份额时创建
-    # 名长 2 前缀 + 21 字节地址 = 23，故 klen=23。
-    burn = args.contract            # BURN_ADDR 常量 == 合约地址（:182）
-    seeds = []
-    for a in (args.main, burn):
-        if a and a not in seeds:
-            seeds.append(a)
+    seeds_jobs, seeds = seed_addr_jobs(args)
+    jobs += seeds_jobs
 
-    for a in seeds:
-        try:
-            a21 = _addr_to_21(a)
-        except Exception as e:                                    # noqa: BLE001
-            print("  [WARN] 跳过地址键 %s：%s" % (a, e))
-            continue
-        # ⚠ 2026-11-12：klen 必须逐个前缀算 —— `u:` 是 2+21=23 字节，
-        #   而 `ck:` 是 3+21=**24** 字节。原实现统一写 23，ck: 那笔
-        #   `size % klen == 1` 被合约 rent_keys/topup_keys 以 `return 3`
-        #   （长度不符）整笔拒绝 → topup 的保护完全没生效。
-        for prefix in (b"u:", b"ck:"):
-            key = prefix + a21
-            jobs.append({"klen": len(key), "blob": key.hex()})
-
-    addr_key_n = len(jobs) - len(fixed_jobs)
+    addr_key_n = len(seeds_jobs)
     if addr_key_n:
         print("（另含 %d 个首注地址键：u:/ck:<首注人>%s）"
               % (addr_key_n,
@@ -1224,6 +1335,28 @@ def selftest() -> int:
         chk("blob 长度整除 klen=%d" % g["klen"],
             len(bytes.fromhex(g["blob"])) % g["klen"], 0)
 
+    # 7) 2026-12-30 事故回归：period=3000 单键即超桶，必须拒绝而非硬发
+    u_one = (b"u:" + a21).hex()
+    ck_one = (b"ck:" + a21).hex()
+    chk("u: period=3000 容量为 0（拒绝硬发）",
+        max_keys_per_batch(23, u_one * 10, 3000), 0)
+    chk("u: 最大安全 period = 1645", max_safe_period(23, u_one), 1645)
+    chk("ck: 最大安全 period = 1332", max_safe_period(24, ck_one), 1332)
+    chk("period=300 时 u: 容量仍为 5", max_keys_per_batch(23, u_one * 10, 300), 5)
+    chk("period=300 时 ck: 容量仍为 4", max_keys_per_batch(24, ck_one * 10, 300), 4)
+    try:
+        _split_job({"klen": 23, "blob": u_one}, 3000)
+        rejected = False
+    except ValueError:
+        rejected = True
+    chk("超桶批次 _split_job 抛错", rejected, True)
+
+    class _P:
+        period = 3000
+    chk("_effective_period 降级到最严 1332",
+        _effective_period(_P(), [{"klen": 23, "blob": u_one},
+                                 {"klen": 24, "blob": ck_one}]), 1332)
+
     for st, label, got, exp in checks:
         print("  [%s] %s = %s%s" % (st, label, got, "" if st == "PASS" else "  (expect %s)" % exp))
     print("KEEPER SELFTEST " + ("PASSED" if ok else "FAILED"))
@@ -1242,7 +1375,8 @@ def main():
     ap.add_argument("--txbuild", default=DEFAULT_TXBUID)
     ap.add_argument("--main", help="keeper 地址（tx.main）")
     ap.add_argument("--max-keys", type=int, default=RENT_MAX_KEYS)
-    ap.add_argument("--period", type=int, default=RENT_PERIOD)
+    ap.add_argument("--period", type=int, default=None,
+                    help="目标租期（期，默认 %d；超过单键 storage 上限会自动降级）" % RENT_PERIOD)
     ap.add_argument("--delay", type=float, default=1.0, help="每批间隔秒数")
     ap.add_argument("--health", default=None,
                     help="健康状态文件路径（默认 hacds_exchange/indexer/keeper_health.json）")
@@ -1255,6 +1389,8 @@ def main():
                     help="续租 B 的股东键时用的目标租期（默认 100；"
                          "越大单笔能装的地址越少，见 _vault_max_addrs）")
     args = ap.parse_args()
+    if args.period is None:
+        args.period = RENT_PERIOD
 
     if args.cmd == "selftest":
         sys.exit(selftest())
